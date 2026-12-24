@@ -238,6 +238,8 @@
 "APP_STABILITY_GUARD_SPARKLE_SAFE_MODE_TEXT" = "Modalità sicura Sparkle";
 "ARCHIVE_DOWNLOAD_ACCOUNT_CHANGED" = "Scan stopped because the active account changed.";
 "ARCHIVE_DOWNLOAD_COUNTS" = "Queued: %lu · Already handled: %lu · Unavailable: %lu";
+"ARCHIVE_DOWNLOAD_DIAGNOSTICS" = "Copy Diagnostics";
+"ARCHIVE_DOWNLOAD_DIAGNOSTICS_COPIED" = "Sanitized archive diagnostics copied.";
 "ARCHIVE_DOWNLOAD_DONE" = "Archive scan finished. Check Downloads for actual save results.";
 "ARCHIVE_DOWNLOAD_HELP" = "Back up your own archived photos and videos to Photos. Keep Instagram open while the archive is scanned. Downloads continue in the Sparkle queue; use Downloads to see progress, retry or cancel. Previously saved media is skipped when recognized.";
 "ARCHIVE_DOWNLOAD_HISTORY" = "Open Downloads";
@@ -247,6 +249,7 @@
 "ARCHIVE_DOWNLOAD_PERMISSION" = "Photos access is required to save your archive.";
 "ARCHIVE_DOWNLOAD_POSTS" = "Download Archived Posts";
 "ARCHIVE_DOWNLOAD_REQUEST_FAILED" = "Instagram rejected the archive request or the network failed. The scan is incomplete. Try again later.";
+"ARCHIVE_DOWNLOAD_RETRY" = "Retry failed items";
 "ARCHIVE_DOWNLOAD_SCANNING" = "Scanning your archive…";
 "ARCHIVE_DOWNLOAD_STOP" = "Stop scanning";
 "ARCHIVE_DOWNLOAD_STOPPED" = "Scan stopped. Previously queued downloads remain in Downloads.";

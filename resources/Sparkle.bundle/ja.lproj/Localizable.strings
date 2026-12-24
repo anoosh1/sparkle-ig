@@ -238,6 +238,8 @@
 "APP_STABILITY_GUARD_SPARKLE_SAFE_MODE_TEXT" = "Sparkleセーフモード";
 "ARCHIVE_DOWNLOAD_ACCOUNT_CHANGED" = "アクティブなアカウントが変更されたため、スキャンを停止しました。";
 "ARCHIVE_DOWNLOAD_COUNTS" = "キュー追加: %lu・処理済み: %lu・利用不可: %lu";
+"ARCHIVE_DOWNLOAD_DIAGNOSTICS" = "診断情報をコピー";
+"ARCHIVE_DOWNLOAD_DIAGNOSTICS_COPIED" = "個人情報を除いた診断情報をコピーしました。";
 "ARCHIVE_DOWNLOAD_DONE" = "アーカイブのスキャンが完了しました。保存結果はダウンロードで確認できます。";
 "ARCHIVE_DOWNLOAD_HELP" = "自分のアーカイブ済み写真と動画を写真アプリにバックアップします。スキャン中はInstagramを開いたままにしてください。ダウンロードはSparkleのキューで継続し、ダウンロード画面で進行状況の確認、再試行、キャンセルができます。保存済みと判明した項目はスキップされます。";
 "ARCHIVE_DOWNLOAD_HISTORY" = "ダウンロードを開く";
@@ -247,6 +249,7 @@
 "ARCHIVE_DOWNLOAD_PERMISSION" = "アーカイブを保存するには写真へのアクセスが必要です。";
 "ARCHIVE_DOWNLOAD_POSTS" = "アーカイブ済み投稿をダウンロード";
 "ARCHIVE_DOWNLOAD_REQUEST_FAILED" = "Instagramがリクエストを拒否したか、ネットワークエラーが発生しました。スキャンは未完了です。後でもう一度お試しください。";
+"ARCHIVE_DOWNLOAD_RETRY" = "失敗した項目を再試行";
 "ARCHIVE_DOWNLOAD_SCANNING" = "アーカイブをスキャン中…";
 "ARCHIVE_DOWNLOAD_STOP" = "スキャンを停止";
 "ARCHIVE_DOWNLOAD_STOPPED" = "スキャンを停止しました。キューに追加済みの項目はダウンロード画面に残ります。";

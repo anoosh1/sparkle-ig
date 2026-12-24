@@ -238,6 +238,8 @@
 "APP_STABILITY_GUARD_SPARKLE_SAFE_MODE_TEXT" = "Tryb bezpieczny Sparkle";
 "ARCHIVE_DOWNLOAD_ACCOUNT_CHANGED" = "Skanowanie zatrzymano, ponieważ zmieniło się aktywne konto.";
 "ARCHIVE_DOWNLOAD_COUNTS" = "W kolejce: %lu · Już obsłużone: %lu · Niedostępne: %lu";
+"ARCHIVE_DOWNLOAD_DIAGNOSTICS" = "Kopiuj diagnostykę";
+"ARCHIVE_DOWNLOAD_DIAGNOSTICS_COPIED" = "Skopiowano diagnostykę bez danych prywatnych.";
 "ARCHIVE_DOWNLOAD_DONE" = "Skanowanie archiwum zakończone. Sprawdź wyniki zapisu w Pobranych.";
 "ARCHIVE_DOWNLOAD_HELP" = "Zapisz kopię własnych zarchiwizowanych zdjęć i filmów w aplikacji Zdjęcia. Pozostaw Instagram otwarty podczas skanowania. Pobieranie będzie kontynuowane w kolejce Sparkle; w Pobranych możesz sprawdzić postęp, ponowić lub anulować pobieranie. Rozpoznane wcześniej zapisane pliki zostaną pominięte.";
 "ARCHIVE_DOWNLOAD_HISTORY" = "Otwórz Pobrane";
@@ -247,6 +249,7 @@
 "ARCHIVE_DOWNLOAD_PERMISSION" = "Zapis archiwum wymaga dostępu do aplikacji Zdjęcia.";
 "ARCHIVE_DOWNLOAD_POSTS" = "Pobierz zarchiwizowane posty";
 "ARCHIVE_DOWNLOAD_REQUEST_FAILED" = "Instagram odrzucił żądanie lub wystąpił błąd sieci. Skanowanie jest niepełne. Spróbuj ponownie później.";
+"ARCHIVE_DOWNLOAD_RETRY" = "Ponów nieudane elementy";
 "ARCHIVE_DOWNLOAD_SCANNING" = "Skanowanie archiwum…";
 "ARCHIVE_DOWNLOAD_STOP" = "Zatrzymaj skanowanie";
 "ARCHIVE_DOWNLOAD_STOPPED" = "Skanowanie zatrzymane. Wcześniej dodane elementy pozostają w Pobranych.";

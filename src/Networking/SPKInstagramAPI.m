@@ -131,7 +131,7 @@ static NSMutableURLRequest *spkBuildRequest(NSString *method, NSURL *url, NSDict
     return request;
 }
 
-static void spkPerformRequest(NSMutableURLRequest *request, SPKAPICompletion completion) {
+static void spkPerformRawRequest(NSMutableURLRequest *request, SPKAPIRawCompletion completion) {
     NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:request
                                                                  completionHandler:^(NSData *data, NSURLResponse *response, NSError *transportError) {
                                                                      // An HTTP failure is not a transport error, and a rejected or retired
@@ -162,10 +162,18 @@ static void spkPerformRequest(NSMutableURLRequest *request, SPKAPICompletion com
                                                                      if (!completion)
                                                                          return;
                                                                      dispatch_async(dispatch_get_main_queue(), ^{
-                                                                         completion(parsedResponse, error);
+                                                                         completion(parsedResponse, data, statusCode, error);
                                                                      });
                                                                  }];
     [task resume];
+}
+
+static void spkPerformRequest(NSMutableURLRequest *request, SPKAPICompletion completion) {
+    spkPerformRawRequest(request, ^(NSDictionary *response, NSData *data, NSInteger statusCode, NSError *error) {
+        (void)data;
+        (void)statusCode;
+        if (completion) completion(response, error);
+    });
 }
 
 @implementation SPKInstagramAPI
@@ -182,6 +190,20 @@ static void spkPerformRequest(NSMutableURLRequest *request, SPKAPICompletion com
         return;
     }
     spkPerformRequest(spkBuildRequest(method, url, body), completion);
+}
+
++ (void)sendRawRequestWithMethod:(NSString *)method
+                            path:(NSString *)path
+                            body:(NSDictionary *)body
+                      completion:(SPKAPIRawCompletion)completion {
+    NSString *cleanPath = [path hasPrefix:@"/"] ? [path substringFromIndex:1] : path;
+    NSURL *url = [NSURL URLWithString:[SPK_API_BASE stringByAppendingString:cleanPath ?: @""]];
+    if (!url) {
+        if (completion)
+            completion(nil, nil, 0, nil);
+        return;
+    }
+    spkPerformRawRequest(spkBuildRequest(method, url, body), completion);
 }
 
 + (void)followUserPK:(NSString *)pk completion:(SPKAPICompletion)completion {

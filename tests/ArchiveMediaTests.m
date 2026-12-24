@@ -41,6 +41,18 @@ int main(void) {
         check(!SPKArchiveNextCursor(@{@"more_available":@YES}, cursors, &invalid) && invalid, @"missing cursor on nonterminal page");
         check(!SPKArchiveNextCursor(@{@"more_available":@NO, @"max_id":@"abc"}, cursors, &invalid) && !invalid, @"explicit terminal page");
         check([SPKArchiveNextCursor(@{@"next_max_id":@"xyz"}, cursors, &invalid) isEqual:@"xyz"] && !invalid, @"next_max_id");
+        NSDictionary *shellPage = @{@"items":@[@{@"id":@"day-1", @"media_count":@2}], @"oldest_media_ts":@"99", @"more_available":@YES};
+        NSArray *shells = SPKArchiveDayShells(shellPage);
+        check(shells.count == 1 && [SPKArchiveDayIdentifier(shells[0]) isEqual:@"day-1"], @"Instagram 460 day shells without archiveDay prefix");
+        check(SPKArchiveResponseLooksSuccessful(@{@"items":@[]}, 200, nil), @"missing status is accepted on HTTP success");
+        check(!SPKArchiveResponseLooksSuccessful(@{@"status":@"fail"}, 200, nil), @"explicit failure status");
+        NSData *stream = [@"{\"id\":\"day-1\",\"items\":[{\"pk\":\"9\"}]}\n{\"id\":\"day-2\",\"items\":[]}\n" dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *reels = SPKArchiveReelsByID(SPKArchiveJSONObjects(stream));
+        check(reels[@"day-1"] && reels[@"day-2"], @"streamed reels_media_stream objects");
+        NSString *diagnostics = SPKArchiveSanitizedDiagnostics(@{
+            @"status":@403, @"url":@"https://scontent.cdninstagram.com/private.jpg", @"cookie":@"secret", @"path":@"archive/reel/day_shells_paginated/"
+        });
+        check([diagnostics containsString:@"403"] && ![diagnostics containsString:@"cdninstagram"] && ![diagnostics containsString:@"secret"], @"diagnostics redact media URLs and cookies");
         puts("Archive parser tests passed");
     }
     return 0;

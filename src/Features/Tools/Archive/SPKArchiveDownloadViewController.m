@@ -39,11 +39,14 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 @property (nonatomic, strong) NSMutableSet<NSString *> *cursors;
 @property (nonatomic, strong) NSMutableSet<NSString *> *seenMedia;
 @property (nonatomic, strong) NSMutableSet<NSString *> *seenDays;
+@property (nonatomic, strong) NSMutableArray<NSString *> *diagnosticEvents;
+@property (nonatomic, copy) NSString *lastFailure;
+@property (nonatomic, assign) BOOL startedOnce;
 - (BOOL)valid:(NSUInteger)generation;
-- (NSDictionary *)reelsByID:(NSDictionary *)response;
 - (void)handleDayBatch:(NSArray<NSString *> *)batch reels:(NSDictionary *)byID
                   days:(NSArray<NSString *> *)days index:(NSUInteger)index next:(NSString *)next
             generation:(NSUInteger)generation;
+- (void)recordDiagnostic:(NSDictionary *)event;
 
 @end
 
@@ -99,6 +102,8 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
     [stack addArrangedSubview:self.storiesButton];
     [stack addArrangedSubview:self.postsButton];
     [stack addArrangedSubview:self.stopButton];
+    [stack addArrangedSubview:[self button:SPKL(@"ARCHIVE_DOWNLOAD_RETRY") selector:@selector(retryFailed)]];
+    [stack addArrangedSubview:[self button:SPKL(@"ARCHIVE_DOWNLOAD_DIAGNOSTICS") selector:@selector(copyDiagnostics)]];
     [stack addArrangedSubview:[self button:SPKL(@"ARCHIVE_DOWNLOAD_HISTORY") selector:@selector(openDownloads)]];
     self.statusLabel = [UILabel new];
     self.statusLabel.numberOfLines = 0;
@@ -138,8 +143,40 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 
 - (void)startStories { [self start:YES]; }
 - (void)startPosts { [self start:NO]; }
+- (void)startStoriesDownload { [self startStories]; }
+- (void)startPostsDownload { [self startPosts]; }
 - (void)openDownloads { [SPKDownloadService presentDownloadsHistorySheet]; }
 - (void)stopScan { [self finish:SPKL(@"ARCHIVE_DOWNLOAD_STOPPED")]; }
+- (void)retryFailed {
+    if (self.running) return;
+    [self start:self.startedOnce ? self.stories : YES];
+}
+
+- (void)recordDiagnostic:(NSDictionary *)event {
+    if (!self.diagnosticEvents) self.diagnosticEvents = [NSMutableArray array];
+    NSMutableDictionary *entry = [event mutableCopy] ?: [NSMutableDictionary dictionary];
+    entry[@"queued"] = @(self.queued);
+    entry[@"skipped"] = @(self.skipped);
+    entry[@"unavailable"] = @(self.unavailable);
+    [self.diagnosticEvents addObject:entry];
+    if (self.diagnosticEvents.count > 40) [self.diagnosticEvents removeObjectAtIndex:0];
+}
+
+- (void)copyDiagnostics {
+    NSDictionary *report = @{
+        @"sparkle": @"1.7.1",
+        @"instagram": [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"",
+        @"mode": self.stories ? @"stories" : @"posts",
+        @"running": @(self.running),
+        @"queued": @(self.queued),
+        @"skipped": @(self.skipped),
+        @"unavailable": @(self.unavailable),
+        @"last_failure": self.lastFailure ?: @"",
+        @"events": self.diagnosticEvents ?: @[],
+    };
+    UIPasteboard.generalPasteboard.string = SPKArchiveSanitizedDiagnostics(report);
+    self.statusLabel.text = SPKL(@"ARCHIVE_DOWNLOAD_DIAGNOSTICS_COPIED");
+}
 
 - (void)start:(BOOL)stories {
     if (self.running) return;
@@ -152,10 +189,14 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
     self.owner = owner;
     self.username = SPKAccountManager.currentAccountUsername;
     self.stories = stories;
+    self.startedOnce = YES;
     self.queued = self.skipped = self.unavailable = 0;
+    self.lastFailure = nil;
+    self.diagnosticEvents = [NSMutableArray array];
     self.cursors = [NSMutableSet set];
     self.seenMedia = [NSMutableSet set];
     self.seenDays = [NSMutableSet set];
+    [self recordDiagnostic:@{@"event": @"scan_started", @"mode": stories ? @"stories" : @"posts"}];
     self.running = YES;
     NSUInteger generation = ++self.generation;
     self.storiesButton.enabled = self.postsButton.enabled = NO;
@@ -197,35 +238,80 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
     self.generation++;
     self.stopButton.enabled = NO;
     self.storiesButton.enabled = self.postsButton.enabled = YES;
+    if (reason.length) self.lastFailure = reason;
+    [self recordDiagnostic:@{@"event": @"scan_finished", @"reason": reason ?: @""}];
     self.statusLabel.text = [NSString stringWithFormat:@"%@\n%@", reason, [self counts]];
+}
+
+- (NSDictionary *)responseFromObjects:(NSArray<NSDictionary *> *)objects {
+    for (NSDictionary *object in objects) {
+        if (SPKArchiveDayShells(object).count || object[@"items"] || object[@"more_available"] || object[@"status"])
+            return object;
+    }
+    return objects.firstObject;
 }
 
 - (void)request:(NSString *)path generation:(NSUInteger)generation completion:(void (^)(NSDictionary *))completion {
     if (![self valid:generation]) return;
     // Sequential requests, spaced apart; do not attempt to bypass rate limits,
     // challenges, login errors or retired API endpoints.
-    [SPKInstagramAPI sendRequestWithMethod:@"GET" path:path body:nil completion:^(NSDictionary *response, NSError *error) {
+    [SPKInstagramAPI sendRawRequestWithMethod:@"GET" path:path body:nil completion:^(NSDictionary *response, NSData *data, NSInteger statusCode, NSError *error) {
         if (![self valid:generation]) return;
-        if (error || !response || ![SPKArchiveString(response[@"status"]) isEqualToString:@"ok"]) {
+        NSArray *objects = response ? @[response] : SPKArchiveJSONObjects(data);
+        NSDictionary *parsed = response ?: [self responseFromObjects:objects];
+        BOOL rateLimited = statusCode == 429 || statusCode == 400 && [SPKArchiveString(parsed[@"message"]) containsString:@"feedback_required"];
+        [self recordDiagnostic:@{
+            @"event": @"http",
+            @"method": @"GET",
+            @"path": [path componentsSeparatedByString:@"?"].firstObject ?: @"",
+            @"status": @(statusCode),
+            @"parsed": @(parsed != nil),
+            @"keys": parsed.allKeys ?: @[],
+            @"error_code": @(error.code),
+        }];
+        if (rateLimited || statusCode == 401 || statusCode == 403 || !SPKArchiveResponseLooksSuccessful(parsed, statusCode, error)) {
             [self finish:SPKL(@"ARCHIVE_DOWNLOAD_REQUEST_FAILED")];
             return;
         }
-        completion(response);
+        completion(parsed);
     }];
 }
 
 - (void)fetchPage:(NSString *)cursor generation:(NSUInteger)generation {
     NSMutableArray *queries = [NSMutableArray array];
     if (self.stories) {
+        // Instagram 460's IGMediaShellGalleryController loads this same endpoint
+        // with include_memories and include_cover.
         [queries addObject:[NSURLQueryItem queryItemWithName:@"timezone_offset" value:@(NSTimeZone.localTimeZone.secondsFromGMT).stringValue]];
         [queries addObject:[NSURLQueryItem queryItemWithName:@"include_memories" value:@"0"]];
+        [queries addObject:[NSURLQueryItem queryItemWithName:@"include_cover" value:@"1"]];
     }
-    if (cursor.length) [queries addObject:[NSURLQueryItem queryItemWithName:@"max_id" value:cursor]];
+    if (cursor.length) {
+        [queries addObject:[NSURLQueryItem queryItemWithName:@"max_id" value:cursor]];
+        if (self.stories) [queries addObject:[NSURLQueryItem queryItemWithName:@"cursor" value:cursor]];
+    }
     NSString *path = SPKArchivePath(self.stories ? @"archive/reel/day_shells_paginated/" : @"feed/only_me_feed/", queries);
     [self request:path generation:generation completion:^(NSDictionary *response) {
-        NSArray *items = response[@"items"];
+        NSArray *items = self.stories ? SPKArchiveDayShells(response) : response[@"items"];
         BOOL invalid = NO;
         NSString *next = SPKArchiveNextCursor(response, self.cursors, &invalid);
+        if (!next.length) {
+            NSString *oldest = SPKArchiveString(response[@"oldest_media_ts"]);
+            id more = response[@"more_available"];
+            BOOL hasMore = [more respondsToSelector:@selector(boolValue)] && [more boolValue];
+            if (self.stories && hasMore && oldest.length && ![self.cursors containsObject:oldest]) {
+                [self.cursors addObject:oldest];
+                next = oldest;
+                invalid = NO;
+            }
+        }
+        [self recordDiagnostic:@{
+            @"event": @"page",
+            @"item_count": @([items isKindOfClass:NSArray.class] ? items.count : 0),
+            @"has_cursor": @(next.length > 0),
+            @"more_available": response[@"more_available"] ?: NSNull.null,
+            @"total_num_archive_media": response[@"total_num_archive_media"] ?: NSNull.null,
+        }];
         if (![items isKindOfClass:NSArray.class] || invalid) {
             [self finish:SPKL(@"ARCHIVE_DOWNLOAD_INCOMPLETE")];
             return;
@@ -238,14 +324,17 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
         NSMutableArray *days = [NSMutableArray array];
         for (id raw in items) {
             NSDictionary *day = SPKArchiveDictionary(raw);
-            NSString *dayID = SPKArchiveString(day[@"id"]);
-            if (![dayID hasPrefix:@"archiveDay:"]) {
+            NSString *dayID = SPKArchiveDayIdentifier(day);
+            if (!dayID.length) {
                 self.unavailable++;
                 continue;
             }
             if ([self.seenDays containsObject:dayID]) continue;
             [self.seenDays addObject:dayID];
             [days addObject:dayID];
+            NSArray *embedded = day[@"items"];
+            if ([embedded isKindOfClass:NSArray.class] && embedded.count)
+                [self enqueue:embedded generation:generation];
         }
         [self fetchDays:days index:0 next:next generation:generation];
     }];
@@ -278,53 +367,45 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
     }
     // The current archive media endpoint uses a read-only POST. It retrieves
     // media; it does not archive, unarchive, mark viewed, or edit anything.
-    [SPKInstagramAPI sendRequestWithMethod:@"POST" path:@"feed/reels_media_stream/"
+    [SPKInstagramAPI sendRawRequestWithMethod:@"POST" path:@"feed/reels_media_stream/"
         body:@{@"reel_ids":ids, @"reason":@"on_tap", @"source":@"archive", @"batch_size":@(batch.count)}
-        completion:^(NSDictionary *response, NSError *error) {
+        completion:^(NSDictionary *response, NSData *data, NSInteger statusCode, NSError *error) {
         if (![self valid:generation]) return;
-        NSDictionary *byID = [self reelsByID:response];
-        NSString *status = SPKArchiveString(response[@"status"]);
-        BOOL ok = !error && response && (![status length] || [status isEqualToString:@"ok"]);
-        BOOL endpointMissing = [error.domain isEqualToString:@"SPKInstagramAPI"] && error.code == 404;
-        if (ok && byID.count) {
+        NSArray *objects = SPKArchiveJSONObjects(data);
+        if (response) objects = [@[response] arrayByAddingObjectsFromArray:objects];
+        NSDictionary *byID = SPKArchiveReelsByID(objects);
+        [self recordDiagnostic:@{
+            @"event": @"reels",
+            @"method": @"POST",
+            @"path": @"feed/reels_media_stream/",
+            @"status": @(statusCode),
+            @"object_count": @(objects.count),
+            @"reel_count": @(byID.count),
+            @"error_code": @(error.code),
+        }];
+        BOOL httpOK = !error && statusCode > 0 && statusCode < 400;
+        BOOL endpointMissing = statusCode == 404;
+        if (httpOK && byID.count) {
             [self handleDayBatch:batch reels:byID days:days index:index next:next generation:generation];
-        } else if (endpointMissing || (ok && !byID.count)) {
-            // Older app/server versions expose the same archive reel IDs via
-            // reels_media. Only use this compatibility path on a missing route
-            // or successful empty result, not on login, challenge or rate limits.
+        } else if (endpointMissing || (httpOK && !byID.count) || (!error && statusCode == 200 && !response)) {
+            // Instagram 460's story request builder uses reels_media_stream, which
+            // can return streamed JSON rather than one dictionary. Fall back to the
+            // dictionary endpoint when the stream yields no reels, not on login,
+            // challenge or rate limits.
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 if (![self valid:generation]) return;
                 NSMutableArray *query = [NSMutableArray array];
                 for (NSString *dayID in batch)
                     [query addObject:[NSURLQueryItem queryItemWithName:@"user_ids" value:dayID]];
                 [self request:SPKArchivePath(@"feed/reels_media/", query) generation:generation completion:^(NSDictionary *legacy) {
-                    [self handleDayBatch:batch reels:[self reelsByID:legacy] days:days index:index next:next generation:generation];
+                    NSDictionary *legacyReels = SPKArchiveReelsByID(legacy ? @[legacy] : @[]);
+                    [self handleDayBatch:batch reels:legacyReels days:days index:index next:next generation:generation];
                 }];
             });
         } else {
             [self finish:SPKL(@"ARCHIVE_DOWNLOAD_REQUEST_FAILED")];
         }
     }];
-}
-
-- (NSDictionary *)reelsByID:(NSDictionary *)response {
-    NSMutableDictionary *byID = [NSMutableDictionary dictionary];
-    for (NSString *field in @[@"reels", @"reels_media"]) {
-        id reels = response[field];
-        if ([reels isKindOfClass:NSDictionary.class]) [byID addEntriesFromDictionary:reels];
-        if ([reels isKindOfClass:NSArray.class]) {
-            for (id raw in reels) {
-                NSDictionary *reel = SPKArchiveDictionary(raw);
-                NSString *key = SPKArchiveString(reel[@"id"]);
-                if (key.length) byID[key] = reel;
-            }
-        }
-    }
-    for (NSString *key in response) {
-        if ([key hasPrefix:@"archiveDay:"] && SPKArchiveDictionary(response[key]))
-            byID[key] = response[key];
-    }
-    return byID;
 }
 
 - (void)handleDayBatch:(NSArray<NSString *> *)batch reels:(NSDictionary *)byID
