@@ -8,16 +8,6 @@ name: Build and Package Sparkle
 on:
     workflow_dispatch:
         inputs:
-            decrypted_instagram_url:
-                description: "The direct URL to the decrypted Instagram IPA"
-                default: ""
-                required: true
-                type: string
-            upload_artifact:
-                description: "Upload Artifact"
-                default: true
-                required: false
-                type: boolean
             with_flex:
                 description: "Include libflex"
                 default: false
@@ -40,9 +30,8 @@ concurrency:
 jobs:
     build:
         name: Build Sparkle
-        # resources/sparkle.icon uses Icon Composer 27 features (refractivity),
-        # which the Xcode 26 ictool on macos-latest refuses to open.
-        runs-on: xcode-27
+        # Standard hosted runner; the optional custom icon is skipped on older Xcode.
+        runs-on: macos-latest
         permissions:
             contents: write
 
@@ -52,6 +41,39 @@ jobs:
               with:
                 path: main
                 submodules: recursive
+
+            - name: Prepare authorized Instagram 460 IPA
+              env:
+                Instagram_URL: ${{ secrets.SPARKLE_ARCHIVE_IPA_URL }}
+              run: |
+                set -eu
+                if [ -z "$Instagram_URL" ]; then
+                  echo "::error::Set the encrypted repository secret SPARKLE_ARCHIVE_IPA_URL."
+                  exit 1
+                fi
+                mkdir -p main/packages
+                # The signed source URL is never written into the repository or printed.
+                curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+                  --output main/packages/com.burbn.instagram.ipa "$Instagram_URL"
+                python3 - <<'PY'
+                import plistlib, zipfile
+                path = 'main/packages/com.burbn.instagram.ipa'
+                with zipfile.ZipFile(path) as ipa:
+                    names = ipa.namelist()
+                    roots = [n for n in names if n.startswith('Payload/') and n.endswith('.app/Info.plist') and n.count('/') == 2]
+                    if len(roots) != 1:
+                        raise SystemExit('Expected exactly one top-level iOS app.')
+                    info = plistlib.loads(ipa.read(roots[0]))
+                    version = str(info.get('CFBundleShortVersionString', ''))
+                    if info.get('CFBundleIdentifier') != 'com.burbn.instagram' or version.split('.')[0] != '460':
+                        raise SystemExit('Expected clean Instagram 460 with stock bundle identifier.')
+                    if any('sparkle.dylib' in n.lower() for n in names):
+                        raise SystemExit('The input must not already contain Sparkle.')
+                    print('Verified Instagram version:', version)
+                PY
+
+            - name: Test archive parser
+              run: bash main/tests/run-archive-tests.sh
 
             - name: Install Dependencies
               run: brew install ldid dpkg make autoconf automake cmake libtool meson nasm ninja pkgconf wget yasm
@@ -92,19 +114,6 @@ jobs:
               env:
                 THEOS: ${{ github.workspace }}/theos
 
-            - name: Prepare Instagram IPA
-              run: |
-                cd main
-
-                mkdir -p packages
-                wget "$Instagram_URL" --no-verbose -O packages/com.burbn.instagram.ipa
-
-                ls -la packages
-                
-              env:
-                THEOS: ${{ github.workspace }}/theos
-                Instagram_URL: ${{ inputs.decrypted_instagram_url }}
-
             - name: Get Sparkle Version
               id: sparkle_version
               run: |
@@ -138,21 +147,25 @@ jobs:
                 export PATH=.:$PATH
                 ls -la
 
-                FLAGS="--release"
-                if [ "${{ inputs.for_sidestore }}" = "true" ]; then
-                  FLAGS="$FLAGS --no-ext"
+                # Keep stock Instagram icon if the hosted runner has an older
+                # Icon Composer. Only this temporary checkout is modified.
+                XCODE_MAJOR="$(xcodebuild -version | awk 'NR==1 {split($2,a,"."); print a[1]}')"
+                if [ "$XCODE_MAJOR" -lt 27 ]; then
+                  echo "Skipping optional Sparkle icon packaging on Xcode $XCODE_MAJOR"
+                  find resources -maxdepth 1 -name '*.icon' -type d -exec rm -rf {} +
                 fi
-                if [ "${{ inputs.with_flex }}" = "true" ]; then
-                  FLAGS="$FLAGS --flex"
-                fi
-                if [ -n "${{ inputs.bundle_id }}" ]; then
-                  FLAGS="$FLAGS --bundle-id ${{ inputs.bundle_id }}"
-                fi
-                ./build.sh ipa $FLAGS
+                FLAGS=(--release)
+                if [ "$FOR_SIDESTORE" = true ]; then FLAGS+=(--no-ext); fi
+                if [ "$WITH_FLEX" = true ]; then FLAGS+=(--flex); fi
+                if [ -n "$TARGET_BUNDLE_ID" ]; then FLAGS+=(--bundle-id "$TARGET_BUNDLE_ID"); fi
+                ./build.sh ipa "${FLAGS[@]}"
                 ls -la packages
                 
               env:
                 THEOS: ${{ github.workspace }}/theos
+                FOR_SIDESTORE: ${{ inputs.for_sidestore }}
+                WITH_FLEX: ${{ inputs.with_flex }}
+                TARGET_BUNDLE_ID: ${{ inputs.bundle_id }}
 
             - name: Pass package name to upload action
               id: package_name
@@ -162,18 +175,12 @@ jobs:
                 echo "package=$(basename "$IPA_PATH")" >> "$GITHUB_OUTPUT"
                 echo "path=${IPA_PATH}" >> "$GITHUB_OUTPUT"
 
-            - name: Upload Artifact
-              if: ${{ inputs.upload_artifact }}
-              uses: actions/upload-artifact@v4
-              with:
-                name: ${{ steps.package_name.outputs.package }}
-                path: ${{ steps.package_name.outputs.path }}
-                if-no-files-found: error
-
-            - name: Create Release
+            - name: Create private draft Release
               uses: softprops/action-gh-release@v2.0.6
               with:
-                name: Sparkle v${{ steps.sparkle_version.outputs.version }}
+                name: Sparkle archive test – Instagram 460
+                tag_name: archive-test-${{ github.run_id }}-${{ github.run_attempt }}
+                target_commitish: ${{ github.sha }}
                 files: ${{ github.workspace }}/main/packages/Sparkle_*_IG_v*.ipa
                 draft: true
 
