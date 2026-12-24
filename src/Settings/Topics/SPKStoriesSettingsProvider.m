@@ -103,8 +103,8 @@ static NSDictionary *SPKStoriesLocalSeenSection(void) {
 
 static NSArray *SPKStoriesSettingsSections(void) {
     return @[
-        SPKTopicSection(nil, @[
-            [SPKSetting navigationCellWithTitle:SPKL(@"ARCHIVE_DOWNLOAD_TITLE") subtitle:nil
+        SPKTopicSection(@"", @[
+            [SPKSetting navigationCellWithTitle:SPKL(@"ARCHIVE_DOWNLOAD_TITLE") subtitle:@""
                 icon:SPKSettingsIcon(@"download") viewController:[SPKArchiveDownloadViewController new]]
         ], nil),
         SPKTopicSection(SPKL(@"FEED_ACTION_BUTTON_HEADER"), @[
