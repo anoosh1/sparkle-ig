@@ -14,3 +14,15 @@ This is an experimental implementation for Sparkle 1.7.0 / Instagram 457.0.0: th
 - On a test installation, grant Photos access, scan a small archive with multiple days, and compare dates, counts and video playback with Instagram. Repeat for archived posts including a carousel.
 - Re-run the same scan and verify recognized duplicates are skipped. Test no-login, denied Photos access, network failures, account switching, stop scanning, and a large archive with pagination.
 - Only replace an existing signed app after testing and verifying its original bundle identifier and signing entitlements.
+
+## Local macOS build (Instagram 460 test)
+
+If GitHub cancels the job without assigning a hosted runner, use a Mac instead. Download your authorized, clean 460 IPA to the Mac first. The temporary source link may expire; this builder accepts a local file and never uploads it. Full Xcode with its iOS platform, Homebrew, internet access and sufficient free disk space are required.
+
+```sh
+git clone -b feature/archive-download https://github.com/anoosh1/sparkle-ig.git sparkle-archive
+cd sparkle-archive
+bash tools/build-archive-local.sh ~/Downloads/Instagram460.ipa
+```
+
+Replace the file path with the actual downloaded IPA. The script creates an independent build tree under your home folder, checks the IPA's version and bundle ID, runs the native parser tests, installs build dependencies, builds FFmpeg and packages the tweak. It leaves the original IPA and existing Theos installation untouched. It prints the unsigned IPA path on success. Optional app extensions are stripped, and stock app icons are retained on older Xcode. Native compilation and on-device compatibility with Instagram 460 remain to be verified. Do not overwrite your installed app until you have validated signing and a successful launch. Keep the IPA private; do not upload it to a public repository or release.
