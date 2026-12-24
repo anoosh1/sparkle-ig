@@ -22,6 +22,7 @@ static NSDictionary *SPKDownloadMetadataDict(SPKGallerySaveMetadata *metadata) {
         return @{};
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     d[@"source"] = @(metadata.source);
+    if (metadata.preservePhotosCreationDate) d[@"preservePhotosCreationDate"] = @YES;
     if (metadata.sourceUsername)
         d[@"sourceUsername"] = metadata.sourceUsername;
     if (metadata.sourceUserPK)
@@ -56,6 +57,7 @@ static SPKGallerySaveMetadata *SPKDownloadMetadataFromDict(NSDictionary *d) {
         return nil;
     SPKGallerySaveMetadata *m = [SPKGallerySaveMetadata new];
     m.source = [d[@"source"] shortValue];
+    m.preservePhotosCreationDate = [d[@"preservePhotosCreationDate"] isEqual:@YES];
     m.sourceUsername = d[@"sourceUsername"];
     m.sourceUserPK = d[@"sourceUserPK"];
     m.sourceProfileURLString = d[@"sourceProfileURLString"];

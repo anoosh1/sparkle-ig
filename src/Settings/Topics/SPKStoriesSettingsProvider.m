@@ -3,6 +3,7 @@
 #import "SPKStoriesSettingsProvider.h"
 
 #import "../../Features/Stories/StoryAudioToggle.h"
+#import "../../Features/Tools/Archive/SPKArchiveDownloadViewController.h"
 #import "../../Shared/ActionButton/SPKActionButtonConfiguration.h"
 #import "../../Shared/Stories/SPKStoryContext.h"
 #import "../../Shared/Stories/SPKStoryLocalSeen.h"
@@ -102,6 +103,10 @@ static NSDictionary *SPKStoriesLocalSeenSection(void) {
 
 static NSArray *SPKStoriesSettingsSections(void) {
     return @[
+        SPKTopicSection(nil, @[
+            [SPKSetting navigationCellWithTitle:SPKL(@"ARCHIVE_DOWNLOAD_TITLE") subtitle:nil
+                icon:SPKSettingsIcon(@"download") viewController:[SPKArchiveDownloadViewController new]]
+        ], nil),
         SPKTopicSection(SPKL(@"FEED_ACTION_BUTTON_HEADER"), @[
             SPKSettingWithHelp([SPKSetting switchCellWithTitle:SPKL(@"STORIES_ACTION_BUTTON_STORIES_ACTION_BUTTON_TITLE")
                                            icon:SPKSettingsIcon(@"action")
