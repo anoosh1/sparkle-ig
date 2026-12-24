@@ -259,7 +259,7 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
         if (![self valid:generation]) return;
         NSArray *objects = response ? @[response] : SPKArchiveJSONObjects(data);
         NSDictionary *parsed = response ?: [self responseFromObjects:objects];
-        BOOL rateLimited = statusCode == 429 || statusCode == 400 && [SPKArchiveString(parsed[@"message"]) containsString:@"feedback_required"];
+        BOOL rateLimited = statusCode == 429 || (statusCode == 400 && [SPKArchiveString(parsed[@"message"]) containsString:@"feedback_required"]);
         [self recordDiagnostic:@{
             @"event": @"http",
             @"method": @"GET",
