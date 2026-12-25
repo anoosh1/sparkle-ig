@@ -12,6 +12,7 @@
 #import "../../Utils.h"
 #import "../../App/SPKPerfMeter.h"
 #import "DirectSeenReceiptGuard.h"
+#import "../../Shared/ActionButton/ActionButtonLookupUtils.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -163,43 +164,6 @@ static UIView *SPKDirectOverlayViewFromController(UIViewController *controller) 
     return [overlay isKindOfClass:[UIView class]] ? (UIView *)overlay : nil;
 }
 
-static id SPKDirectCurrentMessageFromController(UIViewController *controller) {
-    if (!controller)
-        return nil;
-
-    id dataSource = [SPKUtils getIvarForObj:controller name:"_dataSource"];
-    if (!dataSource)
-        dataSource = SPKKVCObject(controller, @"dataSource");
-
-    id message = [SPKUtils getIvarForObj:dataSource name:"_currentMessage"];
-    if (!message)
-        message = SPKKVCObject(dataSource, @"currentMessage");
-    return message;
-}
-
-static NSInteger SPKDirectCurrentIndexFromController(UIViewController *controller) {
-    if (!controller)
-        return 0;
-
-    id dataSource = [SPKUtils getIvarForObj:controller name:"_dataSource"];
-    if (!dataSource)
-        dataSource = SPKKVCObject(controller, @"dataSource");
-
-    for (NSString *selectorName in @[ @"currentItemIndex", @"currentIndex", @"itemIndex" ]) {
-        NSNumber *index = [SPKUtils numericValueForObj:dataSource selectorName:selectorName];
-        if (index && index.integerValue >= 0)
-            return index.integerValue;
-    }
-
-    for (NSString *key in @[ @"currentItemIndex", @"currentIndex", @"itemIndex" ]) {
-        id value = SPKKVCObject(dataSource, key);
-        if ([value respondsToSelector:@selector(integerValue)] && [value integerValue] >= 0) {
-            return [value integerValue];
-        }
-    }
-
-    return 0;
-}
 
 static CGFloat SPKHeightFromFrameLikeObject(id object) {
     if (!object)
@@ -429,10 +393,15 @@ static void SPKMarkDirectVisualMessageAsSeen(UIViewController *controller) {
         return;
 
     id message = SPKDirectCurrentMessageFromController(controller);
+    NSInteger index = SPKDirectCurrentIndexFromController(controller);
     if (!message) {
+        SPKLog(@"Messages", @"[Sparkle VisualSeen] current message missing index=%ld class=%@",
+               (long)index, NSStringFromClass(controller.class));
         SPKNotify(kSPKNotificationDirectVisualMarkSeen, SPKL(@"MESSAGES_DIRECT_VISUAL_SEEN_BUTTONS_MESSAGE_NOT_FOUND_MESSAGE"), nil, @"error_filled", SPKNotificationToneError);
         return;
     }
+    if (index < 0)
+        index = 0;
 
     id responders = [SPKUtils getIvarForObj:controller name:"_eventResponders"];
     if (!responders)
@@ -464,7 +433,7 @@ static void SPKMarkDirectVisualMessageAsSeen(UIViewController *controller) {
         for (id responder in orderedResponders) {
             if ([responder respondsToSelector:beginPlaybackSelector]) {
                 dispatched = YES;
-                ((void (*)(id, SEL, id, id, NSInteger))objc_msgSend)(responder, beginPlaybackSelector, controller, message, 0);
+                ((void (*)(id, SEL, id, id, NSInteger))objc_msgSend)(responder, beginPlaybackSelector, controller, message, index);
             }
         }
     } @finally {

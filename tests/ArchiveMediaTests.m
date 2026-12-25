@@ -44,15 +44,28 @@ int main(void) {
         NSDictionary *shellPage = @{@"items":@[@{@"id":@"day-1", @"media_count":@2}], @"oldest_media_ts":@"99", @"more_available":@YES};
         NSArray *shells = SPKArchiveDayShells(shellPage);
         check(shells.count == 1 && [SPKArchiveDayIdentifier(shells[0]) isEqual:@"day-1"], @"Instagram 460 day shells without archiveDay prefix");
+        NSDictionary *covered = @{@"id":@"archiveDay:9", @"cover_media":@{@"id":@"media-1"}, @"reel_id":@"other"};
+        check([SPKArchiveDayIdentifier(covered) isEqual:@"archiveDay:9"] && [SPKArchiveDayIdentifierKey(covered) isEqual:@"id"], @"day reel id wins over cover media id");
+        check([SPKArchiveIdentifierShape(@"archiveDay:9") isEqual:@"prefixed"] && [SPKArchiveIdentifierShape(@"42") isEqual:@"numeric"], @"identifier shape omits the id");
+        NSDictionary *payload = @{@"reel_ids":@[@"archiveDay:9"], @"reason":@"on_tap", @"source":@"archive", @"batch_size":@1};
+        NSDictionary *types = SPKArchivePayloadFieldTypes(payload);
+        check([types[@"reel_ids"] isEqual:@"array"] && [types[@"batch_size"] isEqual:@"number"] && types[@"signed_body"] == nil, @"payload diagnostics record types only");
+        NSString *signedBody = SPKArchiveSignedBody(payload);
+        check([signedBody hasPrefix:@"SIGNATURE."] && [signedBody containsString:@"reel_ids"] && [SPKArchiveReelIDsJSON(@[@"archiveDay:9"]) containsString:@"archiveDay:9"], @"Instagram 460 signed archive body");
+        NSDictionary *challenge = SPKArchiveSanitizedErrorFields(@{@"message":@"challenge_required", @"status":@"fail", @"checkpoint_url":@"https://i.instagram.com/challenge/"}, 400, nil);
+        check([challenge[@"message"] isEqual:@"challenge_required"] && challenge[@"checkpoint_url"] == nil && SPKArchiveResponseMustStop(@{@"message":@"challenge_required"}, 400), @"challenge responses stop and drop checkpoint URLs");
+        check(!SPKArchiveResponseMustStop(@{@"message":@"Invalid request"}, 400), @"plain rejected media request can fall back");
+        NSDictionary *mapped = SPKArchiveReelForIdentifier(@{@"other":@{@"id":@"archiveDay:9", @"items":@[]}}, @"archiveDay:9");
+        check([mapped[@"id"] isEqual:@"archiveDay:9"], @"reel lookup matches the day id inside the reel");
         check(SPKArchiveResponseLooksSuccessful(@{@"items":@[]}, 200, nil), @"missing status is accepted on HTTP success");
         check(!SPKArchiveResponseLooksSuccessful(@{@"status":@"fail"}, 200, nil), @"explicit failure status");
         NSData *stream = [@"{\"id\":\"day-1\",\"items\":[{\"pk\":\"9\"}]}\n{\"id\":\"day-2\",\"items\":[]}\n" dataUsingEncoding:NSUTF8StringEncoding];
         NSDictionary *reels = SPKArchiveReelsByID(SPKArchiveJSONObjects(stream));
         check(reels[@"day-1"] && reels[@"day-2"], @"streamed reels_media_stream objects");
         NSString *diagnostics = SPKArchiveSanitizedDiagnostics(@{
-            @"status":@403, @"url":@"https://scontent.cdninstagram.com/private.jpg", @"cookie":@"secret", @"path":@"archive/reel/day_shells_paginated/"
+            @"status":@403, @"url":@"https://scontent.cdninstagram.com/private.jpg", @"cookie":@"secret", @"signed_body":@"SIGNATURE.secret", @"path":@"archive/reel/day_shells_paginated/"
         });
-        check([diagnostics containsString:@"403"] && ![diagnostics containsString:@"cdninstagram"] && ![diagnostics containsString:@"secret"], @"diagnostics redact media URLs and cookies");
+        check([diagnostics containsString:@"403"] && ![diagnostics containsString:@"cdninstagram"] && ![diagnostics containsString:@"secret"] && ![diagnostics containsString:@"SIGNATURE"], @"diagnostics redact media URLs, cookies and signed bodies");
         puts("Archive parser tests passed");
     }
     return 0;

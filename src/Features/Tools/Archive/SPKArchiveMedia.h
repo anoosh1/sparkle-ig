@@ -14,6 +14,20 @@ NSString *_Nullable SPKArchiveString(id _Nullable value);
 /// historical `archiveDay:` prefix.
 NSArray<NSDictionary *> *SPKArchiveDayShells(NSDictionary *_Nullable response);
 NSString *_Nullable SPKArchiveDayIdentifier(NSDictionary *_Nullable day);
+/// JSON key that supplied the day reel id, or nil when no usable id is present.
+NSString *_Nullable SPKArchiveDayIdentifierKey(NSDictionary *_Nullable day);
+/// Coarse shape of a reel id for diagnostics. Does not include the id itself.
+NSString *SPKArchiveIdentifierShape(NSString *_Nullable identifier);
+/// Field names and value types only. Values are omitted.
+NSDictionary<NSString *, NSString *> *SPKArchivePayloadFieldTypes(NSDictionary *_Nullable payload);
+/// Instagram 460 wraps private POST bodies as signed_body=SIGNATURE.<json>.
+NSString *_Nullable SPKArchiveSignedBody(NSDictionary *_Nullable payload);
+NSString *_Nullable SPKArchiveReelIDsJSON(NSArray<NSString *> *_Nullable reelIDs);
+/// Sanitized status, message and error type from an Instagram error payload.
+NSDictionary *SPKArchiveSanitizedErrorFields(NSDictionary *_Nullable response, NSInteger statusCode, NSError *_Nullable error);
+/// Rate limits, login failures and account challenges must stop the scan.
+BOOL SPKArchiveResponseMustStop(NSDictionary *_Nullable response, NSInteger statusCode);
+NSDictionary *_Nullable SPKArchiveReelForIdentifier(NSDictionary *_Nullable reelsByID, NSString *_Nullable identifier);
 /// Parse a dictionary, JSON array, or streamed sequence of JSON objects.
 NSArray<NSDictionary *> *SPKArchiveJSONObjects(NSData *_Nullable data);
 NSDictionary *SPKArchiveReelsByID(NSArray<NSDictionary *> *objects);

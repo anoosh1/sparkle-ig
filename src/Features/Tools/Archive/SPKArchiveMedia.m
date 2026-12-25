@@ -108,14 +108,119 @@ NSArray<NSDictionary *> *SPKArchiveDayShells(NSDictionary *response) {
     return @[];
 }
 
-NSString *SPKArchiveDayIdentifier(NSDictionary *day) {
+NSString *SPKArchiveDayIdentifierKey(NSDictionary *day) {
     if (![day isKindOfClass:NSDictionary.class]) return nil;
-    for (NSString *key in @[@"id", @"reel_id", @"reel_pk", @"pk", @"strong_id__"]) {
-        NSString *value = SPKArchiveString(day[key]);
-        if (value.length) return value;
+    // Day shells identify the archive reel with `id`. Cover media ids are not reel ids.
+    for (NSString *key in @[@"id", @"reel_id", @"reel_pk", @"reelPK", @"pk", @"strong_id__"]) {
+        if (SPKArchiveString(day[key]).length) return key;
     }
-    NSDictionary *reel = SPKArchiveDict(day[@"reel"]) ?: SPKArchiveDict(day[@"media"]);
+    return nil;
+}
+
+NSString *SPKArchiveDayIdentifier(NSDictionary *day) {
+    NSString *key = SPKArchiveDayIdentifierKey(day);
+    if (key.length) return SPKArchiveString(day[key]);
+    if (![day isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *reel = SPKArchiveDict(day[@"reel"]);
     return reel ? SPKArchiveDayIdentifier(reel) : nil;
+}
+
+NSString *SPKArchiveIdentifierShape(NSString *identifier) {
+    if (!identifier.length) return @"missing";
+    if ([identifier containsString:@":"]) return @"prefixed";
+    NSCharacterSet *nonDigits = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
+    if ([identifier rangeOfCharacterFromSet:nonDigits].location == NSNotFound) return @"numeric";
+    return @"other";
+}
+
+static NSString *SPKArchiveTypeName(id value) {
+    if (!value || value == NSNull.null) return @"null";
+    if ([value isKindOfClass:NSString.class]) return @"string";
+    if ([value isKindOfClass:NSNumber.class]) return @"number";
+    if ([value isKindOfClass:NSArray.class]) return @"array";
+    if ([value isKindOfClass:NSDictionary.class]) return @"object";
+    return @"other";
+}
+
+NSDictionary<NSString *, NSString *> *SPKArchivePayloadFieldTypes(NSDictionary *payload) {
+    if (![payload isKindOfClass:NSDictionary.class]) return @{};
+    NSMutableDictionary *types = [NSMutableDictionary dictionary];
+    for (id key in payload) {
+        if (![key isKindOfClass:NSString.class]) continue;
+        types[key] = SPKArchiveTypeName(payload[key]);
+    }
+    return types;
+}
+
+NSString *SPKArchiveReelIDsJSON(NSArray<NSString *> *reelIDs) {
+    if (![reelIDs isKindOfClass:NSArray.class] || !reelIDs.count) return nil;
+    NSMutableArray *ids = [NSMutableArray array];
+    for (id value in reelIDs) {
+        NSString *identifier = SPKArchiveString(value);
+        if (identifier.length) [ids addObject:identifier];
+    }
+    if (!ids.count) return nil;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:ids options:0 error:nil];
+    return json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+}
+
+NSString *SPKArchiveSignedBody(NSDictionary *payload) {
+    if (![payload isKindOfClass:NSDictionary.class] || !payload.count) return nil;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    NSString *text = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+    return text.length ? [@"SIGNATURE." stringByAppendingString:text] : nil;
+}
+
+static NSString *SPKArchiveSafeErrorText(id value) {
+    NSString *text = SPKArchiveString(value);
+    if (!text.length) return nil;
+    NSString *lower = text.lowercaseString;
+    if ([lower hasPrefix:@"http"] || [lower containsString:@"cdninstagram"] || [lower containsString:@"fbcdn"] ||
+        [lower containsString:@"sessionid"] || [lower containsString:@"csrftoken"])
+        return @"<redacted>";
+    return text.length > 180 ? [[text substringToIndex:180] stringByAppendingString:@"…"] : text;
+}
+
+NSDictionary *SPKArchiveSanitizedErrorFields(NSDictionary *response, NSInteger statusCode, NSError *error) {
+    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+    fields[@"status"] = @(statusCode);
+    if (error) {
+        fields[@"error_domain"] = error.domain ?: @"";
+        fields[@"error_code"] = @(error.code);
+    }
+    if (![response isKindOfClass:NSDictionary.class]) return fields;
+    fields[@"keys"] = response.allKeys ?: @[];
+    NSString *message = SPKArchiveSafeErrorText(response[@"message"]);
+    if (message.length) fields[@"message"] = message;
+    NSString *errorType = SPKArchiveSafeErrorText(response[@"error_type"]);
+    if (errorType.length) fields[@"error_type"] = errorType;
+    NSString *status = SPKArchiveSafeErrorText(response[@"status"]);
+    if (status.length) fields[@"response_status"] = status;
+    if (response[@"challenge"] || response[@"checkpoint_url"] || response[@"feedback_required"])
+        fields[@"challenge"] = @YES;
+    return fields;
+}
+
+BOOL SPKArchiveResponseMustStop(NSDictionary *response, NSInteger statusCode) {
+    if (statusCode == 401 || statusCode == 403 || statusCode == 429) return YES;
+    NSString *message = SPKArchiveString(response[@"message"]).lowercaseString ?: @"";
+    NSString *errorType = SPKArchiveString(response[@"error_type"]).lowercaseString ?: @"";
+    for (NSString *token in @[@"feedback_required", @"challenge_required", @"checkpoint", @"login_required",
+                              @"consent_required", @"rate_limit", @"sentry_block"]) {
+        if ([message containsString:token] || [errorType containsString:token]) return YES;
+    }
+    return response[@"challenge"] != nil || response[@"checkpoint_url"] != nil;
+}
+
+NSDictionary *SPKArchiveReelForIdentifier(NSDictionary *reelsByID, NSString *identifier) {
+    if (![reelsByID isKindOfClass:NSDictionary.class] || !identifier.length) return nil;
+    NSDictionary *direct = SPKArchiveDict(reelsByID[identifier]);
+    if (direct) return direct;
+    for (id value in reelsByID.allValues) {
+        NSDictionary *reel = SPKArchiveDict(value);
+        if ([SPKArchiveDayIdentifier(reel) isEqualToString:identifier]) return reel;
+    }
+    return nil;
 }
 
 static void SPKArchiveCollectJSON(id parsed, NSMutableArray<NSDictionary *> *objects) {
@@ -185,7 +290,7 @@ BOOL SPKArchiveResponseLooksSuccessful(NSDictionary *response, NSInteger statusC
 
 static BOOL SPKArchiveDiagnosticKeyIsSensitive(NSString *key) {
     NSString *lower = key.lowercaseString;
-    for (NSString *token in @[@"cookie", @"token", @"auth", @"session", @"password", @"csrf", @"url", @"uri"]) {
+    for (NSString *token in @[@"cookie", @"token", @"auth", @"session", @"password", @"csrf", @"url", @"uri", @"signed"]) {
         if ([lower containsString:token]) return YES;
     }
     return NO;
