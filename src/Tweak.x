@@ -18,7 +18,7 @@
 ///////////////////////////////////////////////////////////
 
 // * Tweak version *
-NSString *SPKVersionString = @"v1.7.0";
+NSString *SPKVersionString = @"v1.7.5";
 
 // Variables that work across features
 __weak id SPKPendingDirectVisualMessageToMarkSeen = nil;
@@ -275,12 +275,6 @@ static const void *kSPKFlexThreeFingerGestureKey = &kSPKFlexThreeFingerGestureKe
 }
 %end
 
-%hook IGDirectVisualMessageReportService
-- (id)visualMessageViewerController:(id)arg1 didDetectScreenshotForVisualMessage:(id)arg2 atIndex:(NSInteger)arg3 {
-    NONVOID_HANDLESCREENSHOT(%orig);
-}
-%end
-
 %hook IGDirectVisualMessageScreenshotSafetyLogger
 - (id)initWithUserSession:(id)arg1 entryPoint:(NSInteger)arg2 {
     if ([SPKUtils getBoolPref:@"msgs_disable_screenshot_detection"]) {
@@ -354,6 +348,16 @@ static const void *kSPKFlexThreeFingerGestureKey = &kSPKFlexThreeFingerGestureKe
 }
 %end
 
+%end
+
+// Instagram 460 removed IGDirectVisualMessageReportService. Hook it only on
+// versions that still ship the class, so screenshot protection can install.
+%group SPKTweakVisualReportServiceHooks
+%hook IGDirectVisualMessageReportService
+- (id)visualMessageViewerController:(id)arg1 didDetectScreenshotForVisualMessage:(id)arg2 atIndex:(NSInteger)arg3 {
+    NONVOID_HANDLESCREENSHOT(%orig);
+}
+%end
 %end
 
 /////////////////////////////////////////////////////////////////////////////
@@ -992,6 +996,8 @@ static void SPKInstallTweakPrivacyHooksIfNeeded(void) {
                        IGDirectVisualMessageViewerSession = SPKResolveIGClass(@"IGDirectVisualMessageViewerSession.IGDirectVisualMessageViewerSession", @"IGDirectVisualMessageViewerSession"),
                        IGDirectVisualMessageReplayService = SPKResolveIGClass(@"IGDirectVisualMessageServiceKit.IGDirectVisualMessageReplayService", @"IGDirectVisualMessageReplayService"),
                        IGDirectMediaViewerViewController = SPKResolveIGClass(@"IGDirectMediaViewerKitSwift.IGDirectMediaViewerViewController", @"IGDirectMediaViewerViewController"));
+        if (NSClassFromString(@"IGDirectVisualMessageReportService"))
+            %init(SPKTweakVisualReportServiceHooks);
     });
 }
 

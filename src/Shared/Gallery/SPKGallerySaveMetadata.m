@@ -27,6 +27,7 @@
     c.customName = [self.customName copy];
     c.importCapturedDate = self.importCapturedDate;
     c.importPostedDate = self.importPostedDate;
+    c.preservePhotosCreationDate = self.preservePhotosCreationDate;
     c.sourceFullName = [self.sourceFullName copy];
     return c;
 }
@@ -47,6 +48,7 @@
     setStr(@"importFileNameStem", self.importFileNameStem);
     setStr(@"customName", self.customName);
     d[@"source"] = @(self.source);
+    if (self.preservePhotosCreationDate) d[@"preservePhotosCreationDate"] = @YES;
     if (self.pixelWidth > 0) {
         d[@"pixelWidth"] = @(self.pixelWidth);
     }
@@ -75,6 +77,7 @@
         return [v isKindOfClass:[NSString class]] ? v : nil;
     };
     m.sourceUsername = str(@"sourceUsername");
+    m.preservePhotosCreationDate = [dict[@"preservePhotosCreationDate"] isEqual:@YES];
     m.sourceUserPK = str(@"sourceUserPK");
     m.sourceProfileURLString = str(@"sourceProfileURLString");
     m.sourceMediaPK = str(@"sourceMediaPK");

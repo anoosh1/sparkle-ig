@@ -12,6 +12,7 @@
 #import "../../Utils.h"
 #import "../../App/SPKPerfMeter.h"
 #import "DirectSeenReceiptGuard.h"
+#import "../../Shared/ActionButton/ActionButtonLookupUtils.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -35,8 +36,6 @@ static const void *kSPKDirectVisualObservedInputViewAssocKey = &kSPKDirectVisual
 static const void *kSPKDirectVisualHasInputObserverAssocKey = &kSPKDirectVisualHasInputObserverAssocKey;
 static void *kSPKDirectVisualInputAlphaObserverContext = &kSPKDirectVisualInputAlphaObserverContext;
 
-static id SPKKVCObject(id target, NSString *key);
-
 static inline BOOL SPKDirectManualSeenRulesEnabled(void) {
     return [SPKUtils getBoolPref:@"msgs_manual_seen"] || SPKDirectManualSeenThreadCount(NO) > 0;
 }
@@ -46,59 +45,6 @@ static inline BOOL SPKDirectSeenHooksNeeded(void) {
            [SPKUtils getBoolPref:@"msgs_manual_visual_seen"] ||
            [SPKUtils getBoolPref:@"msgs_advance_visual_on_seen"];
 }
-static NSArray *SPKArrayFromCollection(id collection) {
-    if (!collection ||
-        [collection isKindOfClass:[NSDictionary class]] ||
-        [collection isKindOfClass:[NSString class]] ||
-        [collection isKindOfClass:[NSURL class]]) {
-        return nil;
-    }
-
-    if ([collection isKindOfClass:[NSArray class]]) {
-        return collection;
-    }
-
-    if ([collection isKindOfClass:[NSOrderedSet class]]) {
-        return [(NSOrderedSet *)collection array];
-    }
-
-    if ([collection isKindOfClass:[NSSet class]]) {
-        return [(NSSet *)collection allObjects];
-    }
-
-    if ([collection conformsToProtocol:@protocol(NSFastEnumeration)]) {
-        NSMutableArray *array = [NSMutableArray array];
-        for (id item in collection) {
-            [array addObject:item];
-        }
-        return array;
-    }
-
-    return nil;
-}
-
-static id SPKKVCObject(id target, NSString *key) {
-    if (!target || key.length == 0)
-        return nil;
-
-    @try {
-        return [target valueForKey:key];
-    } @catch (__unused NSException *exception) {
-        return nil;
-    }
-}
-
-static id SPKObjectForSelector(id target, NSString *selectorName) {
-    if (!target || selectorName.length == 0)
-        return nil;
-
-    SEL selector = NSSelectorFromString(selectorName);
-    if (![target respondsToSelector:selector])
-        return nil;
-
-    return ((id (*)(id, SEL))objc_msgSend)(target, selector);
-}
-
 static void SPKPlayButtonTappedHaptic(void) {
     UISelectionFeedbackGenerator *feedback = [UISelectionFeedbackGenerator new];
     [feedback selectionChanged];
@@ -163,43 +109,6 @@ static UIView *SPKDirectOverlayViewFromController(UIViewController *controller) 
     return [overlay isKindOfClass:[UIView class]] ? (UIView *)overlay : nil;
 }
 
-static id SPKDirectCurrentMessageFromController(UIViewController *controller) {
-    if (!controller)
-        return nil;
-
-    id dataSource = [SPKUtils getIvarForObj:controller name:"_dataSource"];
-    if (!dataSource)
-        dataSource = SPKKVCObject(controller, @"dataSource");
-
-    id message = [SPKUtils getIvarForObj:dataSource name:"_currentMessage"];
-    if (!message)
-        message = SPKKVCObject(dataSource, @"currentMessage");
-    return message;
-}
-
-static NSInteger SPKDirectCurrentIndexFromController(UIViewController *controller) {
-    if (!controller)
-        return 0;
-
-    id dataSource = [SPKUtils getIvarForObj:controller name:"_dataSource"];
-    if (!dataSource)
-        dataSource = SPKKVCObject(controller, @"dataSource");
-
-    for (NSString *selectorName in @[ @"currentItemIndex", @"currentIndex", @"itemIndex" ]) {
-        NSNumber *index = [SPKUtils numericValueForObj:dataSource selectorName:selectorName];
-        if (index && index.integerValue >= 0)
-            return index.integerValue;
-    }
-
-    for (NSString *key in @[ @"currentItemIndex", @"currentIndex", @"itemIndex" ]) {
-        id value = SPKKVCObject(dataSource, key);
-        if ([value respondsToSelector:@selector(integerValue)] && [value integerValue] >= 0) {
-            return [value integerValue];
-        }
-    }
-
-    return 0;
-}
 
 static CGFloat SPKHeightFromFrameLikeObject(id object) {
     if (!object)
@@ -429,10 +338,15 @@ static void SPKMarkDirectVisualMessageAsSeen(UIViewController *controller) {
         return;
 
     id message = SPKDirectCurrentMessageFromController(controller);
+    NSInteger index = SPKDirectCurrentIndexFromController(controller);
     if (!message) {
+        SPKLog(@"Messages", @"[Sparkle VisualSeen] current message missing index=%ld class=%@",
+               (long)index, NSStringFromClass(controller.class));
         SPKNotify(kSPKNotificationDirectVisualMarkSeen, SPKL(@"MESSAGES_DIRECT_VISUAL_SEEN_BUTTONS_MESSAGE_NOT_FOUND_MESSAGE"), nil, @"error_filled", SPKNotificationToneError);
         return;
     }
+    if (index < 0)
+        index = 0;
 
     id responders = [SPKUtils getIvarForObj:controller name:"_eventResponders"];
     if (!responders)
@@ -464,7 +378,7 @@ static void SPKMarkDirectVisualMessageAsSeen(UIViewController *controller) {
         for (id responder in orderedResponders) {
             if ([responder respondsToSelector:beginPlaybackSelector]) {
                 dispatched = YES;
-                ((void (*)(id, SEL, id, id, NSInteger))objc_msgSend)(responder, beginPlaybackSelector, controller, message, 0);
+                ((void (*)(id, SEL, id, id, NSInteger))objc_msgSend)(responder, beginPlaybackSelector, controller, message, index);
             }
         }
     } @finally {

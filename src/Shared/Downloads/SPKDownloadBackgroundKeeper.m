@@ -4,6 +4,7 @@
 #import "../../InstagramHeaders.h"
 #import "../../Utils.h"
 #import "../UI/SPKIGAlertPresenter.h"
+#import "SPKDownloadDuplicatePolicy.h"
 #import "SPKDownloadTypes.h"
 
 #import <AVFoundation/AVFoundation.h>
@@ -135,6 +136,7 @@ static NSString *_Nullable SPKSilentAudioFilePath(void) {
 
 - (void)applicationDidEnterBackground {
     self.inBackground = YES;
+    [SPKDownloadDuplicatePolicy flushPhotosSaveLedger];
     if (self.hasActiveWork)
         [self startKeepAlive];
 }
@@ -145,6 +147,7 @@ static NSString *_Nullable SPKSilentAudioFilePath(void) {
 }
 
 - (void)applicationWillTerminate {
+    [SPKDownloadDuplicatePolicy flushPhotosSaveLedger];
     [self stopKeepAliveWithReason:@"app terminating"];
 }
 

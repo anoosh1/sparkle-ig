@@ -969,14 +969,56 @@ static BOOL SPKIsDirectVisualMessageViewer(UIViewController *controller) {
     return cls && [controller isKindOfClass:cls];
 }
 
-static NSArray *SPKDirectVisualViewerMessages(UIViewController *controller) {
-    id dataSource = [SPKUtils getIvarForObj:controller name:"_dataSource"];
-    if (!dataSource)
-        dataSource = SPKKVCObject(controller, @"dataSource");
-    id value = SPKObjectForSelector(dataSource, @"visualMessages");
+static id SPKDirectVisualMessagesValue(id object) {
+    if (!object)
+        return nil;
+    id value = SPKObjectForSelector(object, @"visualMessages");
     if (!value)
-        value = SPKKVCObject(dataSource, @"visualMessages");
-    NSArray *messages = SPKArrayFromCollection(value);
+        value = SPKKVCObject(object, @"visualMessages");
+    return value;
+}
+
+static id SPKDirectVisualViewerDataSource(UIViewController *controller) {
+    if (!controller)
+        return nil;
+    for (NSString *key in @[ @"_dataSource", @"dataSource", @"_playlist", @"playlist" ]) {
+        id candidate = [key hasPrefix:@"_"] ? [SPKUtils getIvarForObj:controller name:key.UTF8String] : SPKKVCObject(controller, key);
+        if (SPKArrayFromCollection(SPKDirectVisualMessagesValue(candidate)).count > 0)
+            return candidate;
+    }
+    // Instagram 460's visual viewer no longer keeps the message list on `_dataSource`.
+    // Find the object that still exposes `visualMessages`.
+    for (Class cls = controller.class; cls && cls != [NSObject class]; cls = class_getSuperclass(cls)) {
+        unsigned int count = 0;
+        Ivar *ivars = class_copyIvarList(cls, &count);
+        unsigned int limit = ivars ? count : 0;
+        for (unsigned int i = 0; i < limit; i++) {
+            const char *type = ivar_getTypeEncoding(ivars[i]);
+            if (!type || type[0] != '@')
+                continue;
+            id candidate = object_getIvar(controller, ivars[i]);
+            if (SPKArrayFromCollection(SPKDirectVisualMessagesValue(candidate)).count > 0) {
+                free(ivars);
+                return candidate;
+            }
+        }
+        free(ivars);
+    }
+    return nil;
+}
+
+static id SPKDirectVisualMessageFromObject(id object) {
+    if (!object)
+        return nil;
+    Class visualClass = NSClassFromString(@"IGDirectVisualMessage");
+    if (visualClass && [object isKindOfClass:visualClass])
+        return object;
+    return nil;
+}
+
+static NSArray *SPKDirectVisualViewerMessages(UIViewController *controller) {
+    id dataSource = SPKDirectVisualViewerDataSource(controller);
+    NSArray *messages = SPKArrayFromCollection(SPKDirectVisualMessagesValue(dataSource));
     return messages.count > 0 ? messages : nil;
 }
 
@@ -1011,17 +1053,28 @@ id SPKDirectCurrentMessageFromController(UIViewController *controller) {
     }
 
     if (SPKIsDirectVisualMessageViewer(controller)) {
+        NSInteger idx = SPKDirectVisualViewerIndex(controller);
         NSArray *messages = SPKDirectVisualViewerMessages(controller);
-        if (messages.count > 0) {
-            NSInteger idx = SPKDirectVisualViewerIndex(controller);
-            if (idx < 0)
-                idx = 0;
-            if ((NSUInteger)idx >= messages.count)
-                idx = (NSInteger)messages.count - 1;
+        if (messages.count > 0 && idx >= 0 && (NSUInteger)idx < messages.count) {
             id current = messages[idx];
             SPKDMTrace(@"visual viewer current message idx=%ld/%lu class=%@", (long)idx, (unsigned long)messages.count, SPKClassName(current));
             return current;
         }
+        // The message the viewer was opened with is current only while the index
+        // is still the launch index. After a swipe, an unknown index must not
+        // mark a different photo or video as seen.
+        id launched = SPKDirectVisualMessageFromObject([SPKUtils getIvarForObj:controller name:"_currentVisualMessageFromPlaylistWhenViewerWasLaunched"]);
+        id initial = SPKDirectVisualMessageFromObject([SPKUtils getIvarForObj:controller name:"_initialVisualMessage"]);
+        if (idx <= 0) {
+            if (launched)
+                return launched;
+            if (initial)
+                return initial;
+            if (messages.count == 1)
+                return messages.firstObject;
+        }
+        SPKDMTrace(@"visual viewer current message missing idx=%ld count=%lu", (long)idx, (unsigned long)messages.count);
+        return nil;
     }
 
     id dataSource = [SPKUtils getIvarForObj:controller name:"_dataSource"];

@@ -341,6 +341,7 @@ typedef NS_ENUM(NSUInteger, SPKDownloadsHistoryRowKind) {
 @property (nonatomic, copy) NSArray<SPKDownloadsHistoryRow *> *rows;
 @property (nonatomic, strong) NSMutableSet<NSString *> *expandedJobIDs;
 @property (nonatomic, assign) BOOL swipeInProgress;
+@property (nonatomic, assign) BOOL reloadScheduled;
 
 @property (nonatomic, strong) UIView *emptyStateView;
 @property (nonatomic, strong) UIImageView *emptyStateIcon;
@@ -442,7 +443,20 @@ typedef NS_ENUM(NSUInteger, SPKDownloadsHistoryRowKind) {
     // the swipe action from snapping back during an active download.
     if (self.swipeInProgress)
         return;
-    [self reload];
+    // Progress notifications arrive many times a second. Reloading the whole
+    // history on each one copies every saved job on the main thread.
+    if (self.reloadScheduled)
+        return;
+    self.reloadScheduled = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self)
+            return;
+        self.reloadScheduled = NO;
+        if (!self.swipeInProgress)
+            [self reload];
+    });
 }
 
 - (void)reload {

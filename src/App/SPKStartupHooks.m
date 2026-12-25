@@ -151,6 +151,7 @@ FOUNDATION_EXPORT void SPKInstallSearchStoryViewersHooksIfEnabled(void);
 FOUNDATION_EXPORT void SPKInstallStoryVideoStickerHooksIfEnabled(void);
 FOUNDATION_EXPORT void SPKInstallHideRecentHighlightsHooksIfEnabled(void);
 FOUNDATION_EXPORT void SPKInstallStoryHighlightTrayTrackingHooksIfNeeded(void);
+FOUNDATION_EXPORT void SPKInstallArchiveNativeScreenHooksIfNeeded(void);
 FOUNDATION_EXPORT void SPKInstallKeepOtherAudioPlayingHooksIfNeeded(void);
 
 // Master kill switch: when YES, suppress all feature hook installation, but
@@ -383,6 +384,7 @@ void SPKInstallProfileSurfaceHooksIfNeeded(void) {
     // chosen interval.
     SPK_INSTALL(SPKInstallProfileAnalyzerAutoRefreshIfNeeded);
     SPK_INSTALL(SPKInstallStoryHighlightTrayTrackingHooksIfNeeded);
+    SPK_INSTALL(SPKInstallArchiveNativeScreenHooksIfNeeded);
     SPK_INSTALL(SPKInstallSettingsShortcutsHooksIfNeeded);
 }
 

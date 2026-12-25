@@ -5,6 +5,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^SPKAPICompletion)(NSDictionary *_Nullable response, NSError *_Nullable error);
+typedef void (^SPKAPIRawCompletion)(NSDictionary *_Nullable response, NSData *_Nullable data,
+                                    NSInteger statusCode, NSError *_Nullable error);
 typedef void (^SPKAPIStatusesCompletion)(NSDictionary *_Nullable statuses, NSError *_Nullable error);
 
 @interface SPKInstagramAPI : NSObject
@@ -15,6 +17,14 @@ typedef void (^SPKAPIStatusesCompletion)(NSDictionary *_Nullable statuses, NSErr
                          path:(NSString *)path
                          body:(nullable NSDictionary *)body
                    completion:(nullable SPKAPICompletion)completion;
+
+// Same authenticated request, plus HTTP status and the raw body. Callers that
+// parse streamed archive responses need the bytes when the body is not one JSON
+// dictionary. The raw body must never be copied into diagnostics.
++ (void)sendRawRequestWithMethod:(NSString *)method
+                            path:(NSString *)path
+                            body:(nullable NSDictionary *)body
+                      completion:(nullable SPKAPIRawCompletion)completion;
 
 + (void)followUserPK:(NSString *)pk completion:(nullable SPKAPICompletion)completion;
 + (void)unfollowUserPK:(NSString *)pk completion:(nullable SPKAPICompletion)completion;

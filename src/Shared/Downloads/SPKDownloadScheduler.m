@@ -32,6 +32,9 @@
 @property (nonatomic, strong) SPKDownloadDuplicatePolicy *duplicatePolicy;
 @property (nonatomic, strong) SPKDownloadDestinationWriter *destinationWriter;
 @property (nonatomic, assign) NSInteger concurrencyLimit;
+@property (nonatomic, assign) NSInteger lastHistoryLimit;
+@property (nonatomic, assign) BOOL persistScheduled;
+@property (nonatomic, assign) BOOL persistDirty;
 @end
 
 static SPKGalleryMediaType SPKGalleryMediaTypeForDownloadKind(SPKDownloadMediaKind kind) {
@@ -242,6 +245,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
     _duplicatePolicy = [SPKDownloadDuplicatePolicy new];
     _destinationWriter = [SPKDownloadDestinationWriter new];
     [self refreshConcurrencyLimit];
+    _lastHistoryLimit = [self historyLimit];
     [self sweepOrphanedScratch];
     [self restoreGalleryOriginalsRenamedBySaves];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(defaultsChanged) name:NSUserDefaultsDidChangeNotification object:nil];
@@ -349,14 +353,79 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
 }
 
 - (void)defaultsChanged {
+    // A Photos save used to rewrite the duplicate ledger, and this observer
+    // trimmed and copied the whole download history on that same notification.
+    // The copy held the scheduler lock while JSON was written, so the main
+    // thread could not finish a background exit before the 5s watchdog.
     [self refreshConcurrencyLimit];
-    [self trimHistory];
+    NSInteger limit = [self historyLimit];
+    if (limit == self.lastHistoryLimit)
+        return;
+    self.lastHistoryLimit = limit;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [self trimHistory];
+    });
 }
 
 - (NSArray<SPKDownloadJob *> *)allJobs {
+    NSArray<SPKDownloadJob *> *jobs = nil;
     @synchronized(self) {
-        return [[NSArray alloc] initWithArray:self.jobs copyItems:YES];
+        jobs = [self.jobs copy];
     }
+    // Copy one job at a time so a large archive history cannot hold the
+    // scheduler lock for the whole snapshot.
+    NSMutableArray<SPKDownloadJob *> *copies = [NSMutableArray arrayWithCapacity:jobs.count];
+    for (SPKDownloadJob *job in jobs) {
+        @synchronized(self) {
+            SPKDownloadJob *copy = [job copy];
+            if (copy)
+                [copies addObject:copy];
+        }
+    }
+    return copies;
+}
+
+static NSString *SPKPhotoMediaKey(SPKGallerySaveMetadata *metadata, NSString *fallback) {
+    if (metadata.sourceMediaPK.length)
+        return [NSString stringWithFormat:@"%@:%@", metadata.sourceMediaPK, metadata.sourceMediaURLString ?: @""];
+    return fallback ?: @"";
+}
+
+- (NSUInteger)nonterminalPhotoItemCountForOwner:(NSString *)owner {
+    NSUInteger count = 0;
+    @synchronized(self) {
+        for (SPKDownloadJob *job in self.jobs) {
+            if (job.request.destination != SPKDownloadDestinationPhotos)
+                continue;
+            if (owner.length && job.ownerAccountPK.length && ![job.ownerAccountPK isEqualToString:owner])
+                continue;
+            for (SPKDownloadItem *item in job.mutableItems) {
+                if (!SPKDownloadStateIsTerminal(item.state))
+                    count++;
+            }
+        }
+    }
+    return count;
+}
+
+- (NSSet<NSString *> *)nonterminalPhotoMediaKeysForOwner:(NSString *)owner {
+    NSMutableSet<NSString *> *keys = [NSMutableSet set];
+    @synchronized(self) {
+        for (SPKDownloadJob *job in self.jobs) {
+            if (job.request.destination != SPKDownloadDestinationPhotos)
+                continue;
+            if (owner.length && job.ownerAccountPK.length && ![job.ownerAccountPK isEqualToString:owner])
+                continue;
+            for (SPKDownloadItem *item in job.mutableItems) {
+                if (SPKDownloadStateIsTerminal(item.state))
+                    continue;
+                NSString *key = SPKPhotoMediaKey(item.metadata, item.itemID);
+                if (key.length)
+                    [keys addObject:key];
+            }
+        }
+    }
+    return keys;
 }
 
 - (SPKDownloadJob *)jobWithID:(NSString *)jobID {
@@ -378,7 +447,10 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
 
 - (void)refreshConcurrencyLimit {
     NSInteger value = [[NSUserDefaults standardUserDefaults] integerForKey:kSPKDownloadMaxConcurrentKey];
-    self.concurrencyLimit = MAX(1, MIN(4, value > 0 ? value : 2));
+    NSInteger limit = MAX(1, MIN(4, value > 0 ? value : 2));
+    @synchronized(self) {
+        self.concurrencyLimit = limit;
+    }
 }
 
 - (void)notifyJob:(SPKDownloadJob *)job itemID:(NSString *)itemID {
@@ -441,27 +513,52 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
 }
 
 - (void)persist {
+    // Coalesce history writes. An archive scan updates jobs many times a
+    // second, and copying the whole history for each update kept the main
+    // thread waiting on the scheduler lock.
     @synchronized(self) {
-        BOOL hasActive = NO;
-        for (SPKDownloadJob *job in self.jobs) {
-            for (SPKDownloadItem *item in job.items) {
-                if (!SPKDownloadStateIsTerminal(item.state)) {
-                    hasActive = YES;
-                    break;
+        if (self.persistScheduled) {
+            self.persistDirty = YES;
+            return;
+        }
+        self.persistScheduled = YES;
+        self.persistDirty = NO;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        while (YES) {
+            BOOL hasActive = NO;
+            @synchronized(self) {
+                self.persistDirty = NO;
+                for (SPKDownloadJob *job in self.jobs) {
+                    for (SPKDownloadItem *item in job.mutableItems) {
+                        if (!SPKDownloadStateIsTerminal(item.state)) {
+                            hasActive = YES;
+                            break;
+                        }
+                    }
+                    if (hasActive)
+                        break;
+                }
+            }
+            NSArray<SPKDownloadJob *> *snapshot = [self allJobs];
+            if (hasActive)
+                [self.store debouncedPersistJobs:snapshot];
+            else
+                [self.store persistJobs:snapshot immediately:YES];
+            @synchronized(self) {
+                if (!self.persistDirty) {
+                    self.persistScheduled = NO;
+                    return;
                 }
             }
         }
-        if (hasActive) {
-            [self.store debouncedPersistJobs:[self allJobs]];
-        } else {
-            [self.store persistJobs:[self allJobs] immediately:YES];
-        }
-    }
+    });
 }
 
 - (void)trimHistory {
+    NSInteger limit = [self historyLimit];
+    NSArray<SPKDownloadJob *> *trimmed = nil;
     @synchronized(self) {
-        NSInteger limit = [self historyLimit];
         NSMutableArray *finished = [NSMutableArray array];
         NSMutableArray *active = [NSMutableArray array];
         for (SPKDownloadJob *job in self.jobs) {
@@ -475,13 +572,14 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
         }];
         if (finished.count > limit) {
             NSRange trim = NSMakeRange(limit, finished.count - limit);
-            for (SPKDownloadJob *job in [finished subarrayWithRange:trim])
-                SPKDeleteJobScratch(job);
+            trimmed = [finished subarrayWithRange:trim];
             [finished removeObjectsInRange:trim];
         }
         self.jobs = [[active arrayByAddingObjectsFromArray:finished] mutableCopy];
-        [self.store persistJobs:[self allJobs] immediately:YES];
     }
+    for (SPKDownloadJob *job in trimmed)
+        SPKDeleteJobScratch(job);
+    [self persist];
 }
 
 - (void)submitRequest:(SPKDownloadRequest *)request completion:(void (^)(NSString *, NSError *))completion {
@@ -490,7 +588,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
     @synchronized(self) {
         [self.jobs insertObject:job atIndex:0];
     }
-    [self.store persistJobs:[self allJobs] immediately:YES];
+    [self persist];
     __weak typeof(self) weakSelf = self;
     [self.duplicatePolicy runPreflightForRequest:request
                                        presenter:request.presenter
@@ -584,7 +682,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
                 [SPKDownloadBackgroundKeeper.shared noteItemFinishedWithSuccess:(newState == SPKDownloadStateSucceeded)
                                                                     destination:job.request.destination];
             }
-            [self.store persistJobs:[self allJobs] immediately:YES];
+            [self persist];
         } else {
             [self persist];
         }
@@ -1276,7 +1374,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
         }
         self.jobs = remaining;
     }
-    [self.store persistJobs:[self allJobs] immediately:YES];
+    [self persist];
     [[NSNotificationCenter defaultCenter] postNotificationName:SPKDownloadServiceDidChangeNotification object:self];
 }
 
@@ -1292,7 +1390,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
             [self.jobs removeObjectsAtIndexes:indexes];
         }
     }
-    [self.store persistJobs:[self allJobs] immediately:YES];
+    [self persist];
     [[NSNotificationCenter defaultCenter] postNotificationName:SPKDownloadServiceDidChangeNotification object:self];
 }
 

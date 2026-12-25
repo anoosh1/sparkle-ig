@@ -58,6 +58,8 @@
                     assetRequest = [PHAssetChangeRequest
                         creationRequestForAssetFromImageAtFileURL:fileURL];
                 }
+                if (metadata.preservePhotosCreationDate && metadata.importPostedDate)
+                    assetRequest.creationDate = metadata.importPostedDate;
                 PHObjectPlaceholder *assetPlaceholder = assetRequest.placeholderForCreatedAsset;
                 assetLocalIdentifier = assetPlaceholder.localIdentifier;
 
@@ -92,6 +94,8 @@
                     request = [PHAssetChangeRequest
                         creationRequestForAssetFromImageAtFileURL:fileURL];
                 }
+                if (metadata.preservePhotosCreationDate && metadata.importPostedDate)
+                    request.creationDate = metadata.importPostedDate;
                 assetLocalIdentifier =
                     request.placeholderForCreatedAsset.localIdentifier;
             }
