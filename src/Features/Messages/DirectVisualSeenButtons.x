@@ -36,8 +36,6 @@ static const void *kSPKDirectVisualObservedInputViewAssocKey = &kSPKDirectVisual
 static const void *kSPKDirectVisualHasInputObserverAssocKey = &kSPKDirectVisualHasInputObserverAssocKey;
 static void *kSPKDirectVisualInputAlphaObserverContext = &kSPKDirectVisualInputAlphaObserverContext;
 
-static id SPKKVCObject(id target, NSString *key);
-
 static inline BOOL SPKDirectManualSeenRulesEnabled(void) {
     return [SPKUtils getBoolPref:@"msgs_manual_seen"] || SPKDirectManualSeenThreadCount(NO) > 0;
 }
@@ -47,59 +45,6 @@ static inline BOOL SPKDirectSeenHooksNeeded(void) {
            [SPKUtils getBoolPref:@"msgs_manual_visual_seen"] ||
            [SPKUtils getBoolPref:@"msgs_advance_visual_on_seen"];
 }
-static NSArray *SPKArrayFromCollection(id collection) {
-    if (!collection ||
-        [collection isKindOfClass:[NSDictionary class]] ||
-        [collection isKindOfClass:[NSString class]] ||
-        [collection isKindOfClass:[NSURL class]]) {
-        return nil;
-    }
-
-    if ([collection isKindOfClass:[NSArray class]]) {
-        return collection;
-    }
-
-    if ([collection isKindOfClass:[NSOrderedSet class]]) {
-        return [(NSOrderedSet *)collection array];
-    }
-
-    if ([collection isKindOfClass:[NSSet class]]) {
-        return [(NSSet *)collection allObjects];
-    }
-
-    if ([collection conformsToProtocol:@protocol(NSFastEnumeration)]) {
-        NSMutableArray *array = [NSMutableArray array];
-        for (id item in collection) {
-            [array addObject:item];
-        }
-        return array;
-    }
-
-    return nil;
-}
-
-static id SPKKVCObject(id target, NSString *key) {
-    if (!target || key.length == 0)
-        return nil;
-
-    @try {
-        return [target valueForKey:key];
-    } @catch (__unused NSException *exception) {
-        return nil;
-    }
-}
-
-static id SPKObjectForSelector(id target, NSString *selectorName) {
-    if (!target || selectorName.length == 0)
-        return nil;
-
-    SEL selector = NSSelectorFromString(selectorName);
-    if (![target respondsToSelector:selector])
-        return nil;
-
-    return ((id (*)(id, SEL))objc_msgSend)(target, selector);
-}
-
 static void SPKPlayButtonTappedHaptic(void) {
     UISelectionFeedbackGenerator *feedback = [UISelectionFeedbackGenerator new];
     [feedback selectionChanged];

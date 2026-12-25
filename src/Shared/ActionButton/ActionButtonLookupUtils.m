@@ -991,7 +991,8 @@ static id SPKDirectVisualViewerDataSource(UIViewController *controller) {
     for (Class cls = controller.class; cls && cls != [NSObject class]; cls = class_getSuperclass(cls)) {
         unsigned int count = 0;
         Ivar *ivars = class_copyIvarList(cls, &count);
-        for (unsigned int i = 0; i < ivars ? count : 0; i++) {
+        unsigned int limit = ivars ? count : 0;
+        for (unsigned int i = 0; i < limit; i++) {
             const char *type = ivar_getTypeEncoding(ivars[i]);
             if (!type || type[0] != '@')
                 continue;
