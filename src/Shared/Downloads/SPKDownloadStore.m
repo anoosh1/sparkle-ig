@@ -116,8 +116,16 @@
     [self persistJobs:jobs immediately:YES];
 }
 
-- (void)persistJobs:(NSArray<SPKDownloadJob *> *)jobs immediately:(BOOL)immediately {
-    (void)immediately;
+- (dispatch_queue_t)ioQueue {
+    static dispatch_queue_t queue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("com.sparkle.downloads.store", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+- (void)writeJobs:(NSArray<SPKDownloadJob *> *)jobs {
     [self ensureDirectories];
     NSMutableArray *serialized = [NSMutableArray array];
     for (SPKDownloadJob *job in jobs) {
@@ -127,7 +135,9 @@
         @"schemaVersion" : @(SPKDownloadStoreSchemaVersion),
         @"jobs" : serialized,
     };
-    NSData *data = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:nil];
+    // Compact JSON: pretty printing a large archive history blocked the main
+    // thread long enough for the scene-update watchdog to kill Instagram.
+    NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     if (!data)
         return;
     NSString *path = [SPKDownloadStore historyFilePath];
@@ -138,20 +148,32 @@
     }
 }
 
+- (void)persistJobs:(NSArray<SPKDownloadJob *> *)jobs immediately:(BOOL)immediately {
+    NSArray<SPKDownloadJob *> *snapshot = [jobs copy] ?: @[];
+    dispatch_async([self ioQueue], ^{
+        if (!immediately) {
+            self.pendingJobs = snapshot;
+            return;
+        }
+        self.pendingJobs = nil;
+        [self writeJobs:snapshot];
+    });
+}
+
 - (void)debouncedPersistJobs:(NSArray<SPKDownloadJob *> *)jobs {
-    self.pendingJobs = jobs;
-    [self.debounceTimer invalidate];
+    NSArray<SPKDownloadJob *> *snapshot = [jobs copy] ?: @[];
+    dispatch_async([self ioQueue], ^{
+        self.pendingJobs = snapshot;
+    });
     __weak typeof(self) weakSelf = self;
-    self.debounceTimer = [NSTimer scheduledTimerWithTimeInterval:0.35
-                                                         repeats:NO
-                                                           block:^(NSTimer *timer) {
-                                                               (void)timer;
-                                                               __strong typeof(weakSelf) strongSelf = weakSelf;
-                                                               if (!strongSelf.pendingJobs)
-                                                                   return;
-                                                               [strongSelf persistJobs:strongSelf.pendingJobs immediately:YES];
-                                                               strongSelf.pendingJobs = nil;
-                                                           }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), [self ioQueue], ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf.pendingJobs)
+            return;
+        NSArray<SPKDownloadJob *> *pending = strongSelf.pendingJobs;
+        strongSelf.pendingJobs = nil;
+        [strongSelf writeJobs:pending];
+    });
 }
 
 @end

@@ -118,9 +118,14 @@ static SPKGalleryFile *SPKExistingGalleryFile(SPKGallerySaveMetadata *metadata, 
     return match;
 }
 
+static NSMutableDictionary<NSString *, NSString *> *SPKPhotosSaveLedgerCache;
+
 static NSMutableDictionary<NSString *, NSString *> *SPKPhotosSaveLedger(void) {
-    NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kSPKPhotosSaveLedgerKey];
-    return [saved isKindOfClass:NSDictionary.class] ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+    if (!SPKPhotosSaveLedgerCache) {
+        NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kSPKPhotosSaveLedgerKey];
+        SPKPhotosSaveLedgerCache = [saved isKindOfClass:NSDictionary.class] ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+    }
+    return SPKPhotosSaveLedgerCache;
 }
 
 static void SPKPhotosSaveLedgerRemoveKey(NSString *key) {
@@ -160,7 +165,11 @@ static BOOL SPKHasDuplicate(SPKDownloadDuplicateDestination destination, SPKGall
     if (key.length == 0)
         return NO;
     if (destination == SPKDownloadDuplicateDestinationPhotos) {
-        return SPKPhotosLedgerEntryIsLive(key, SPKPhotosSaveLedger()[key]);
+        NSString *localIdentifier = nil;
+        @synchronized([SPKDownloadDuplicatePolicy class]) {
+            localIdentifier = SPKPhotosSaveLedger()[key];
+        }
+        return SPKPhotosLedgerEntryIsLive(key, localIdentifier);
     }
     return SPKExistingGalleryFile(metadata, mediaType) != nil;
 }

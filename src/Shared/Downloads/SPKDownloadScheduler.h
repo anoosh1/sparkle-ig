@@ -16,6 +16,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSArray<SPKDownloadJob *> *)allJobs;
 - (nullable SPKDownloadJob *)jobWithID:(NSString *)jobID;
+/// Counts in-flight Photos items without copying the download history.
+- (NSUInteger)nonterminalPhotoItemCountForOwner:(nullable NSString *)owner;
+/// Media keys for in-flight Photos items, without copying the download history.
+- (NSSet<NSString *> *)nonterminalPhotoMediaKeysForOwner:(nullable NSString *)owner;
 
 - (void)submitRequest:(SPKDownloadRequest *)request completion:(void (^_Nullable)(NSString *_Nullable jobID, NSError *_Nullable error))completion;
 

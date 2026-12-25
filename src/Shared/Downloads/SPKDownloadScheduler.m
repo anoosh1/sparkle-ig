@@ -359,6 +359,49 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
     }
 }
 
+static NSString *SPKPhotoMediaKey(SPKGallerySaveMetadata *metadata, NSString *fallback) {
+    if (metadata.sourceMediaPK.length)
+        return [NSString stringWithFormat:@"%@:%@", metadata.sourceMediaPK, metadata.sourceMediaURLString ?: @""];
+    return fallback ?: @"";
+}
+
+- (NSUInteger)nonterminalPhotoItemCountForOwner:(NSString *)owner {
+    NSUInteger count = 0;
+    @synchronized(self) {
+        for (SPKDownloadJob *job in self.jobs) {
+            if (job.request.destination != SPKDownloadDestinationPhotos)
+                continue;
+            if (owner.length && job.ownerAccountPK.length && ![job.ownerAccountPK isEqualToString:owner])
+                continue;
+            for (SPKDownloadItem *item in job.mutableItems) {
+                if (!SPKDownloadStateIsTerminal(item.state))
+                    count++;
+            }
+        }
+    }
+    return count;
+}
+
+- (NSSet<NSString *> *)nonterminalPhotoMediaKeysForOwner:(NSString *)owner {
+    NSMutableSet<NSString *> *keys = [NSMutableSet set];
+    @synchronized(self) {
+        for (SPKDownloadJob *job in self.jobs) {
+            if (job.request.destination != SPKDownloadDestinationPhotos)
+                continue;
+            if (owner.length && job.ownerAccountPK.length && ![job.ownerAccountPK isEqualToString:owner])
+                continue;
+            for (SPKDownloadItem *item in job.mutableItems) {
+                if (SPKDownloadStateIsTerminal(item.state))
+                    continue;
+                NSString *key = SPKPhotoMediaKey(item.metadata, item.itemID);
+                if (key.length)
+                    [keys addObject:key];
+            }
+        }
+    }
+    return keys;
+}
+
 - (SPKDownloadJob *)jobWithID:(NSString *)jobID {
     @synchronized(self) {
         for (SPKDownloadJob *job in self.jobs) {
@@ -441,22 +484,28 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
 }
 
 - (void)persist {
-    @synchronized(self) {
+    // Copying and writing the full history on the main thread stalls scene
+    // updates once an archive scan has created a large download history.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         BOOL hasActive = NO;
-        for (SPKDownloadJob *job in self.jobs) {
-            for (SPKDownloadItem *item in job.items) {
-                if (!SPKDownloadStateIsTerminal(item.state)) {
-                    hasActive = YES;
-                    break;
+        @synchronized(self) {
+            for (SPKDownloadJob *job in self.jobs) {
+                for (SPKDownloadItem *item in job.mutableItems) {
+                    if (!SPKDownloadStateIsTerminal(item.state)) {
+                        hasActive = YES;
+                        break;
+                    }
                 }
+                if (hasActive)
+                    break;
             }
         }
-        if (hasActive) {
-            [self.store debouncedPersistJobs:[self allJobs]];
-        } else {
-            [self.store persistJobs:[self allJobs] immediately:YES];
-        }
-    }
+        NSArray<SPKDownloadJob *> *snapshot = [self allJobs];
+        if (hasActive)
+            [self.store debouncedPersistJobs:snapshot];
+        else
+            [self.store persistJobs:snapshot immediately:YES];
+    });
 }
 
 - (void)trimHistory {
@@ -480,7 +529,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
             [finished removeObjectsInRange:trim];
         }
         self.jobs = [[active arrayByAddingObjectsFromArray:finished] mutableCopy];
-        [self.store persistJobs:[self allJobs] immediately:YES];
+        [self persist];
     }
 }
 
@@ -490,7 +539,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
     @synchronized(self) {
         [self.jobs insertObject:job atIndex:0];
     }
-    [self.store persistJobs:[self allJobs] immediately:YES];
+    [self persist];
     __weak typeof(self) weakSelf = self;
     [self.duplicatePolicy runPreflightForRequest:request
                                        presenter:request.presenter
@@ -584,7 +633,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
                 [SPKDownloadBackgroundKeeper.shared noteItemFinishedWithSuccess:(newState == SPKDownloadStateSucceeded)
                                                                     destination:job.request.destination];
             }
-            [self.store persistJobs:[self allJobs] immediately:YES];
+            [self persist];
         } else {
             [self persist];
         }
@@ -1276,7 +1325,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
         }
         self.jobs = remaining;
     }
-    [self.store persistJobs:[self allJobs] immediately:YES];
+    [self persist];
     [[NSNotificationCenter defaultCenter] postNotificationName:SPKDownloadServiceDidChangeNotification object:self];
 }
 
@@ -1292,7 +1341,7 @@ static int64_t SPKFileSizeAtPath(NSString *path) {
             [self.jobs removeObjectsAtIndexes:indexes];
         }
     }
-    [self.store persistJobs:[self allJobs] immediately:YES];
+    [self persist];
     [[NSNotificationCenter defaultCenter] postNotificationName:SPKDownloadServiceDidChangeNotification object:self];
 }
 

@@ -35,6 +35,8 @@ typedef void (^SPKDownloadSubmissionCompletion)(NSString *_Nullable jobID, NSErr
 
 - (NSArray<SPKDownloadJob *> *)jobsMatchingFilter:(SPKDownloadHistoryFilter)filter;
 - (nullable SPKDownloadJob *)jobWithID:(NSString *)jobID;
+- (NSUInteger)nonterminalPhotoItemCountForOwner:(nullable NSString *)owner;
+- (NSSet<NSString *> *)nonterminalPhotoMediaKeysForOwner:(nullable NSString *)owner;
 
 - (void)cancelJobID:(NSString *)jobID;
 - (void)cancelAllActive;

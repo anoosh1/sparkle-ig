@@ -150,6 +150,14 @@
     return [self.scheduler jobWithID:jobID];
 }
 
+- (NSUInteger)nonterminalPhotoItemCountForOwner:(NSString *)owner {
+    return [self.scheduler nonterminalPhotoItemCountForOwner:owner];
+}
+
+- (NSSet<NSString *> *)nonterminalPhotoMediaKeysForOwner:(NSString *)owner {
+    return [self.scheduler nonterminalPhotoMediaKeysForOwner:owner];
+}
+
 - (void)cancelJobID:(NSString *)jobID {
     [self.scheduler cancelJobID:jobID];
 }

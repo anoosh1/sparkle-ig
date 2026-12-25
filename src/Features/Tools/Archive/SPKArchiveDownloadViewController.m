@@ -180,7 +180,7 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 
 - (void)copyDiagnostics {
     NSDictionary *report = @{
-        @"sparkle": @"1.7.3",
+        @"sparkle": @"1.7.4",
         @"instagram": [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"",
         @"mode": self.stories ? @"stories" : @"posts",
         @"running": @(self.running),
@@ -528,29 +528,11 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 }
 
 - (void)rememberQueuedDownloads {
-    NSArray *jobs = [[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterActive]
-        arrayByAddingObjectsFromArray:[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterQueued]];
-    for (SPKDownloadJob *job in jobs) {
-        if (job.request.destination != SPKDownloadDestinationPhotos || ![job.ownerAccountPK isEqualToString:self.owner]) continue;
-        for (SPKDownloadItem *item in job.items) {
-            if (SPKDownloadStateIsTerminal(item.state)) continue;
-            NSString *key = [self mediaKeyForMetadata:item.metadata fallback:item.itemID];
-            if (key.length) [self.queuedKeys addObject:key];
-        }
-    }
+    [self.queuedKeys unionSet:[[SPKDownloadService shared] nonterminalPhotoMediaKeysForOwner:self.owner]];
 }
 
 - (NSUInteger)outstandingDownloadCount {
-    NSUInteger count = 0;
-    NSArray *jobs = [[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterActive]
-        arrayByAddingObjectsFromArray:[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterQueued]];
-    for (SPKDownloadJob *job in jobs) {
-        if (job.request.destination != SPKDownloadDestinationPhotos || ![job.ownerAccountPK isEqualToString:self.owner]) continue;
-        for (SPKDownloadItem *item in job.items) {
-            if (!SPKDownloadStateIsTerminal(item.state)) count++;
-        }
-    }
-    return count;
+    return [[SPKDownloadService shared] nonterminalPhotoItemCountForOwner:self.owner];
 }
 
 - (void)flushPendingDownloads:(NSUInteger)generation {
