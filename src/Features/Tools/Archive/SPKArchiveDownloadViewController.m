@@ -5,6 +5,7 @@
 #import "../../../Networking/SPKInstagramAPI.h"
 #import "../../../Shared/Account/SPKAccountManager.h"
 #import "../../../Shared/Downloads/SPKDownloadService.h"
+#import "../../../Shared/Downloads/SPKDownloadRequest.h"
 #import "../../../Shared/Downloads/SPKDownloadDuplicatePolicy.h"
 #import "../../../Shared/Gallery/SPKGallerySaveMetadata.h"
 #import "../../../Shared/Gallery/SPKGalleryFile.h"
@@ -46,6 +47,11 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 @property (nonatomic, assign) BOOL startedOnce;
 @property (nonatomic, assign) BOOL recordedShellShape;
 @property (nonatomic, assign) BOOL scanCompleted;
+@property (nonatomic, strong) NSMutableArray<SPKDownloadItemRequest *> *pendingDownloads;
+@property (nonatomic, strong) NSMutableSet<NSString *> *queuedKeys;
+@property (nonatomic, assign) BOOL waitingForQueue;
+- (void)flushPendingDownloads:(NSUInteger)generation;
+- (void)continueWhenQueueHasRoom:(NSUInteger)generation block:(void (^)(void))block;
 - (BOOL)valid:(NSUInteger)generation;
 - (void)handleDayBatch:(NSArray<NSString *> *)batch reels:(NSDictionary *)byID
                   days:(NSArray<NSString *> *)days index:(NSUInteger)index next:(NSString *)next
@@ -153,7 +159,10 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 - (void)startStoriesDownload { [self startStories]; }
 - (void)startPostsDownload { [self startPosts]; }
 - (void)openDownloads { [SPKDownloadService presentDownloadsHistorySheet]; }
-- (void)stopScan { [self finish:SPKL(@"ARCHIVE_DOWNLOAD_STOPPED")]; }
+- (void)stopScan {
+    if (!self.running) return;
+    [self finish:SPKL(@"ARCHIVE_DOWNLOAD_STOPPED")];
+}
 - (void)retryFailed {
     if (self.running) return;
     [self start:self.startedOnce ? self.stories : YES];
@@ -169,48 +178,9 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
     if (self.diagnosticEvents.count > 80) [self.diagnosticEvents removeObjectAtIndex:0];
 }
 
-- (NSString *)storiesResumeKey {
-    return self.owner.length ? [@"spk_archive_stories_resume_" stringByAppendingString:self.owner] : nil;
-}
-
-- (void)saveStoriesResume {
-    NSString *key = [self storiesResumeKey];
-    if (!key.length || !self.stories) return;
-    NSDictionary *state = @{
-        @"cursor": self.activeCursor ?: @"",
-        @"seen_days": self.seenDays.allObjects ?: @[],
-        @"seen_media": self.seenMedia.allObjects ?: @[],
-        @"queued": @(self.queued),
-        @"skipped": @(self.skipped),
-        @"unavailable": @(self.unavailable),
-    };
-    [NSUserDefaults.standardUserDefaults setObject:state forKey:key];
-}
-
-- (BOOL)restoreStoriesResume {
-    NSString *key = [self storiesResumeKey];
-    NSDictionary *state = key.length ? [NSUserDefaults.standardUserDefaults dictionaryForKey:key] : nil;
-    if (![state isKindOfClass:NSDictionary.class]) return NO;
-    NSArray *days = [state[@"seen_days"] isKindOfClass:NSArray.class] ? state[@"seen_days"] : @[];
-    NSArray *media = [state[@"seen_media"] isKindOfClass:NSArray.class] ? state[@"seen_media"] : @[];
-    if (!days.count && !media.count && ![state[@"cursor"] length]) return NO;
-    self.seenDays = [NSMutableSet setWithArray:days];
-    self.seenMedia = [NSMutableSet setWithArray:media];
-    self.activeCursor = [state[@"cursor"] isKindOfClass:NSString.class] ? state[@"cursor"] : @"";
-    self.queued = [state[@"queued"] unsignedIntegerValue];
-    self.skipped = [state[@"skipped"] unsignedIntegerValue];
-    self.unavailable = [state[@"unavailable"] unsignedIntegerValue];
-    return YES;
-}
-
-- (void)clearStoriesResume {
-    NSString *key = [self storiesResumeKey];
-    if (key.length) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
-}
-
 - (void)copyDiagnostics {
     NSDictionary *report = @{
-        @"sparkle": @"1.7.2",
+        @"sparkle": @"1.7.3",
         @"instagram": [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"",
         @"mode": self.stories ? @"stories" : @"posts",
         @"running": @(self.running),
@@ -242,12 +212,16 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
     self.cursors = [NSMutableSet set];
     self.seenMedia = [NSMutableSet set];
     self.seenDays = [NSMutableSet set];
+    self.pendingDownloads = [NSMutableArray array];
+    self.queuedKeys = [NSMutableSet set];
     self.activeCursor = nil;
     self.recordedShellShape = NO;
     self.scanCompleted = NO;
-    BOOL resumed = stories && [self restoreStoriesResume];
-    if (resumed && self.activeCursor.length) [self.cursors addObject:self.activeCursor];
-    [self recordDiagnostic:@{@"event": @"scan_started", @"mode": stories ? @"stories" : @"posts", @"resumed": @(resumed)}];
+    self.waitingForQueue = NO;
+    // A new start always rescans from the beginning. Saved Photos items and
+    // downloads already in the queue are skipped, so a stop, crash, or retry
+    // can pick up anything that did not finish saving.
+    [self recordDiagnostic:@{@"event": @"scan_started", @"mode": stories ? @"stories" : @"posts", @"resumed": @NO}];
     self.running = YES;
     NSUInteger generation = ++self.generation;
     self.storiesButton.enabled = self.postsButton.enabled = NO;
@@ -260,7 +234,7 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
                 [self finish:SPKL(@"ARCHIVE_DOWNLOAD_PERMISSION")];
                 return;
             }
-            [self fetchPage:self.stories ? self.activeCursor : nil generation:generation];
+            [self fetchPage:nil generation:generation];
         });
     }];
 }
@@ -285,12 +259,11 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 }
 
 - (void)finish:(NSString *)reason {
-    if (self.stories) {
-        if (self.scanCompleted) [self clearStoriesResume];
-        else [self saveStoriesResume];
-    }
+    if (!self.running) return;
     self.running = NO;
+    self.waitingForQueue = NO;
     self.generation++;
+    [self.pendingDownloads removeAllObjects];
     self.stopButton.enabled = NO;
     self.storiesButton.enabled = self.postsButton.enabled = YES;
     if (reason.length) self.lastFailure = reason;
@@ -387,7 +360,9 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
         }
         if (!self.stories) {
             [self enqueue:items generation:generation];
-            [self continueWithCursor:next generation:generation];
+            [self continueWhenQueueHasRoom:generation block:^{
+                [self continueWithCursor:next generation:generation];
+            }];
             return;
         }
         NSMutableArray *days = [NSMutableArray array];
@@ -404,8 +379,9 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
             if ([embedded isKindOfClass:NSArray.class] && embedded.count)
                 [self enqueue:embedded generation:generation];
         }
-        if (self.stories) [self saveStoriesResume];
-        [self fetchDays:days index:0 next:next generation:generation];
+        [self continueWhenQueueHasRoom:generation block:^{
+            [self fetchDays:days index:0 next:next generation:generation];
+        }];
     }];
 }
 
@@ -538,20 +514,97 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
         [media addObjectsFromArray:items];
     }
     [self enqueue:media generation:generation];
-    if (self.stories) [self saveStoriesResume];
+    [self continueWhenQueueHasRoom:generation block:^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [self fetchDays:days index:index + batch.count next:next generation:generation];
+        });
+    }];
+}
+
+- (NSString *)mediaKeyForMetadata:(SPKGallerySaveMetadata *)metadata fallback:(NSString *)fallback {
+    if (metadata.sourceMediaPK.length)
+        return [NSString stringWithFormat:@"%@:%@", metadata.sourceMediaPK, metadata.sourceMediaURLString ?: @""];
+    return fallback ?: @"";
+}
+
+- (void)rememberQueuedDownloads {
+    NSArray *jobs = [[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterActive]
+        arrayByAddingObjectsFromArray:[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterQueued]];
+    for (SPKDownloadJob *job in jobs) {
+        if (job.request.destination != SPKDownloadDestinationPhotos || ![job.ownerAccountPK isEqualToString:self.owner]) continue;
+        for (SPKDownloadItem *item in job.items) {
+            if (SPKDownloadStateIsTerminal(item.state)) continue;
+            NSString *key = [self mediaKeyForMetadata:item.metadata fallback:item.itemID];
+            if (key.length) [self.queuedKeys addObject:key];
+        }
+    }
+}
+
+- (NSUInteger)outstandingDownloadCount {
+    NSUInteger count = 0;
+    NSArray *jobs = [[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterActive]
+        arrayByAddingObjectsFromArray:[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterQueued]];
+    for (SPKDownloadJob *job in jobs) {
+        if (job.request.destination != SPKDownloadDestinationPhotos || ![job.ownerAccountPK isEqualToString:self.owner]) continue;
+        for (SPKDownloadItem *item in job.items) {
+            if (!SPKDownloadStateIsTerminal(item.state)) count++;
+        }
+    }
+    return count;
+}
+
+- (void)flushPendingDownloads:(NSUInteger)generation {
+    if (![self valid:generation]) return;
+    static NSUInteger const kSPKArchiveSubmitChunk = 12;
+    static NSUInteger const kSPKArchiveMaxOutstanding = 24;
+    while (self.pendingDownloads.count && [self outstandingDownloadCount] < kSPKArchiveMaxOutstanding) {
+        NSUInteger count = MIN(kSPKArchiveSubmitChunk, self.pendingDownloads.count);
+        NSArray *chunk = [self.pendingDownloads subarrayWithRange:NSMakeRange(0, count)];
+        [self.pendingDownloads removeObjectsInRange:NSMakeRange(0, count)];
+        for (SPKDownloadItemRequest *item in chunk) item.index = 0;
+        for (NSUInteger i = 0; i < chunk.count; i++) ((SPKDownloadItemRequest *)chunk[i]).index = i;
+        SPKDownloadRequest *request = [SPKDownloadRequest requestWithItems:chunk destination:SPKDownloadDestinationPhotos];
+        request.sourceSurface = self.stories ? SPKDownloadSourceSurfaceStories : SPKDownloadSourceSurfaceFeed;
+        request.duplicatePolicy = SPKDownloadDuplicatePolicySkipExisting;
+        request.presentationMode = SPKDownloadPresentationModeQuiet;
+        request.titleOverride = self.stories ? SPKL(@"ARCHIVE_DOWNLOAD_STORIES") : SPKL(@"ARCHIVE_DOWNLOAD_POSTS");
+        self.queued += count;
+        [[SPKDownloadService shared] submitRequest:request completion:^(NSString *jobID, NSError *error) {
+            if (![self valid:generation]) return;
+            if (!jobID.length || error) {
+                self.queued = self.queued > count ? self.queued - count : 0;
+                self.unavailable += count;
+                [self finish:SPKL(@"ARCHIVE_DOWNLOAD_INCOMPLETE")];
+            }
+        }];
+    }
+    if ([self valid:generation]) [self updateProgress];
+}
+
+- (void)continueWhenQueueHasRoom:(NSUInteger)generation block:(void (^)(void))block {
+    if (![self valid:generation] || !block) return;
+    [self flushPendingDownloads:generation];
+    if (![self valid:generation]) return;
+    static NSUInteger const kSPKArchiveMaxOutstanding = 24;
+    if (self.pendingDownloads.count == 0 && [self outstandingDownloadCount] <= kSPKArchiveMaxOutstanding) {
+        self.waitingForQueue = NO;
+        block();
+        return;
+    }
+    self.waitingForQueue = YES;
+    [self updateProgress];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        [self fetchDays:days index:index + batch.count next:next generation:generation];
+        [self continueWhenQueueHasRoom:generation block:block];
     });
 }
 
 - (void)enqueue:(NSArray *)raw generation:(NSUInteger)generation {
     if (![self valid:generation]) return;
+    if (!self.queuedKeys.count) [self rememberQueuedDownloads];
     NSUInteger unavailable = 0;
     NSArray *entries = SPKArchiveMediaEntries(raw, self.owner, &unavailable);
     self.unavailable += unavailable;
-    NSMutableArray *items = [NSMutableArray array];
-    NSArray *activeJobs = [[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterActive]
-        arrayByAddingObjectsFromArray:[[SPKDownloadService shared] jobsMatchingFilter:SPKDownloadHistoryFilterQueued]];
+    if (!self.pendingDownloads) self.pendingDownloads = [NSMutableArray array];
     for (NSDictionary *entry in entries) {
         NSString *key = [NSString stringWithFormat:@"%@:%@", entry[@"pk"], entry[@"index"]];
         if ([self.seenMedia containsObject:key]) {
@@ -578,53 +631,24 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
         }
         meta.pixelWidth = [entry[@"width"] intValue];
         meta.pixelHeight = [entry[@"height"] intValue];
-        if ([SPKDownloadDuplicatePolicy destinationContainsMediaForMetadata:meta
-                mediaType:video ? SPKGalleryMediaTypeVideo : SPKGalleryMediaTypeImage destination:SPKDownloadDestinationPhotos]) {
+        NSString *queuedKey = [self mediaKeyForMetadata:meta fallback:key];
+        if ([self.queuedKeys containsObject:queuedKey]) {
             self.skipped++;
             continue;
         }
-        BOOL alreadyQueued = NO;
-        for (SPKDownloadJob *job in activeJobs) {
-            if (job.request.destination != SPKDownloadDestinationPhotos || ![job.ownerAccountPK isEqualToString:self.owner]) continue;
-            for (SPKDownloadItem *existing in job.items) {
-                if (!SPKDownloadStateIsTerminal(existing.state) &&
-                    [existing.metadata.sourceMediaPK isEqualToString:meta.sourceMediaPK] &&
-                    [(existing.metadata.sourceMediaURLString ?: @"") isEqualToString:(meta.sourceMediaURLString ?: @"")]) {
-                    alreadyQueued = YES;
-                    break;
-                }
-            }
-            if (alreadyQueued) break;
-        }
-        if (alreadyQueued) {
+        if ([SPKDownloadDuplicatePolicy destinationContainsMediaForMetadata:meta
+                mediaType:video ? SPKGalleryMediaTypeVideo : SPKGalleryMediaTypeImage destination:SPKDownloadDestinationPhotos]) {
             self.skipped++;
             continue;
         }
         SPKDownloadItemRequest *item = [SPKDownloadItemRequest itemWithRemoteURL:[NSURL URLWithString:entry[@"url"]]
                            mediaKind:video ? SPKDownloadMediaKindVideo : SPKDownloadMediaKindImage];
         item.metadata = meta;
-        item.index = items.count;
         item.preferredFileExtension = video ? @"mp4" : @"jpg";
-        [items addObject:item];
+        [self.pendingDownloads addObject:item];
+        [self.queuedKeys addObject:queuedKey];
     }
-    if (items.count) {
-        SPKDownloadRequest *request = [SPKDownloadRequest requestWithItems:items destination:SPKDownloadDestinationPhotos];
-        request.sourceSurface = self.stories ? SPKDownloadSourceSurfaceStories : SPKDownloadSourceSurfaceFeed;
-        request.duplicatePolicy = SPKDownloadDuplicatePolicySkipExisting;
-        request.presentationMode = SPKDownloadPresentationModeQuiet;
-        request.titleOverride = self.stories ? SPKL(@"ARCHIVE_DOWNLOAD_STORIES") : SPKL(@"ARCHIVE_DOWNLOAD_POSTS");
-        NSUInteger count = items.count;
-        self.queued += count;
-        [[SPKDownloadService shared] submitRequest:request completion:^(NSString *jobID, NSError *error) {
-            if (![self valid:generation]) return;
-            if (!jobID.length || error) {
-                self.queued -= count;
-                self.unavailable += count;
-                [self finish:SPKL(@"ARCHIVE_DOWNLOAD_INCOMPLETE")];
-            }
-        }];
-    }
-    if ([self valid:generation]) [self updateProgress];
+    [self flushPendingDownloads:generation];
 }
 
 @end

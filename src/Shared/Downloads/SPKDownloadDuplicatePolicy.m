@@ -12,7 +12,7 @@
 
 // Constants
 static NSString *const kSPKPhotosSaveLedgerKey = @"general_detect_duplicate_photos_ledger_v2";
-static NSUInteger const kSPKPhotosSaveLedgerLimit = 2000;
+static NSUInteger const kSPKPhotosSaveLedgerLimit = 20000;
 
 // Internal decision enums for alerts
 typedef NS_ENUM(NSInteger, SPKDownloadDuplicateDecision) {
