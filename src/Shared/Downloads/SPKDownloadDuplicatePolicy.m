@@ -119,6 +119,7 @@ static SPKGalleryFile *SPKExistingGalleryFile(SPKGallerySaveMetadata *metadata, 
 }
 
 static NSMutableDictionary<NSString *, NSString *> *SPKPhotosSaveLedgerCache;
+static BOOL SPKPhotosSaveLedgerWriteScheduled;
 
 static NSMutableDictionary<NSString *, NSString *> *SPKPhotosSaveLedger(void) {
     if (!SPKPhotosSaveLedgerCache) {
@@ -126,6 +127,19 @@ static NSMutableDictionary<NSString *, NSString *> *SPKPhotosSaveLedger(void) {
         SPKPhotosSaveLedgerCache = [saved isKindOfClass:NSDictionary.class] ? [saved mutableCopy] : [NSMutableDictionary dictionary];
     }
     return SPKPhotosSaveLedgerCache;
+}
+
+// Writing the whole ledger on every save posts NSUserDefaultsDidChange and,
+// during an archive scan, used to retrim the download history.
+static void SPKSchedulePhotosSaveLedgerWrite(void) {
+    @synchronized([SPKDownloadDuplicatePolicy class]) {
+        if (SPKPhotosSaveLedgerWriteScheduled)
+            return;
+        SPKPhotosSaveLedgerWriteScheduled = YES;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [SPKDownloadDuplicatePolicy flushPhotosSaveLedger];
+    });
 }
 
 static void SPKPhotosSaveLedgerRemoveKey(NSString *key) {
@@ -136,7 +150,7 @@ static void SPKPhotosSaveLedgerRemoveKey(NSString *key) {
         if (!ledger[key])
             return;
         [ledger removeObjectForKey:key];
-        [[NSUserDefaults standardUserDefaults] setObject:ledger forKey:kSPKPhotosSaveLedgerKey];
+        SPKSchedulePhotosSaveLedgerWrite();
     }
 }
 
@@ -261,7 +275,7 @@ static void SPKDeleteExistingDuplicate(SPKDownloadDuplicateDestination destinati
                                            : nil;
     if (assets.count == 0) {
         [ledger removeObjectForKey:key];
-        [[NSUserDefaults standardUserDefaults] setObject:ledger forKey:kSPKPhotosSaveLedgerKey];
+        SPKSchedulePhotosSaveLedgerWrite();
         if (completion)
             completion(YES, nil);
         return;
@@ -275,7 +289,7 @@ static void SPKDeleteExistingDuplicate(SPKDownloadDuplicateDestination destinati
                 if (success) {
                     NSMutableDictionary<NSString *, NSString *> *updatedLedger = SPKPhotosSaveLedger();
                     [updatedLedger removeObjectForKey:key];
-                    [[NSUserDefaults standardUserDefaults] setObject:updatedLedger forKey:kSPKPhotosSaveLedgerKey];
+                    SPKSchedulePhotosSaveLedgerWrite();
                 }
                 if (completion)
                     completion(success, error);
@@ -445,8 +459,18 @@ static void SPKDeleteExistingDuplicate(SPKDownloadDuplicateDestination destinati
             NSUInteger removeCount = ledger.count - kSPKPhotosSaveLedgerLimit;
             [ledger removeObjectsForKeys:[keys subarrayWithRange:NSMakeRange(0, removeCount)]];
         }
-        [[NSUserDefaults standardUserDefaults] setObject:ledger forKey:kSPKPhotosSaveLedgerKey];
+        SPKSchedulePhotosSaveLedgerWrite();
     }
+}
+
++ (void)flushPhotosSaveLedger {
+    NSDictionary *latest = nil;
+    @synchronized(self) {
+        latest = [SPKPhotosSaveLedger() copy];
+        SPKPhotosSaveLedgerWriteScheduled = NO;
+    }
+    if (latest)
+        [[NSUserDefaults standardUserDefaults] setObject:latest forKey:kSPKPhotosSaveLedgerKey];
 }
 
 @end

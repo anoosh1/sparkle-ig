@@ -180,7 +180,7 @@ static NSString *SPKArchivePath(NSString *path, NSArray<NSURLQueryItem *> *query
 
 - (void)copyDiagnostics {
     NSDictionary *report = @{
-        @"sparkle": @"1.7.4",
+        @"sparkle": @"1.7.5",
         @"instagram": [NSBundle mainBundle].infoDictionary[@"CFBundleShortVersionString"] ?: @"",
         @"mode": self.stories ? @"stories" : @"posts",
         @"running": @(self.running),

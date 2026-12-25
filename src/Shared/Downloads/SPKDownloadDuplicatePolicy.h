@@ -52,6 +52,10 @@ typedef void (^SPKDownloadPreflightCompletion)(SPKDownloadPreflightResult result
                            mediaType:(NSInteger)mediaType
                 assetLocalIdentifier:(nullable NSString *)assetLocalIdentifier;
 
+/// Writes the in-memory Photos ledger to disk. Saves are batched, so call this
+/// when the app backgrounds or terminates.
++ (void)flushPhotosSaveLedger;
+
 @end
 
 NS_ASSUME_NONNULL_END
